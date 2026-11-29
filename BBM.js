@@ -17,7 +17,7 @@ const CLOSE_COOLDOWN_TIME = 4 * 60 * 60 * 1000; // Nhánh Đóng lệnh: Cooldow
 
 // Cấu hình các ngưỡng điều kiện
 const MIN_VOL_24H = 2_000_000;             // Volume 24h > 2 triệu USDT
-const MIN_DIFF_EMA20_15M = -3.0;           // diffema20 (15m) > -3%
+const MIN_DIFF_EMA20_15M = -2.0;           // diffema20 (15m) > -2%
 const MAX_DIFF_EMA20_15M = 1.0;            // diffema20 (15m) < 1%
 const MIN_HBB_5M = 4.0;                    // Hbb (5m) > 4%
 const MIN_ATR_5M = 0.7;                    // ATR% (5m) > 0.7%
@@ -275,7 +275,7 @@ async function runShortScanner() {
     const coinName = escapeHtml(shortName);
     const link = `https://www.okx.com/trade-swap/${symbol.toLowerCase()}`;
 
-    // 1. Lấy dữ liệu nến 15m và lọc -3% < diffema20 (15m) < 1%
+    // 1. Lấy dữ liệu nến 15m và lọc -2% < diffema20 (15m) < 1%
     const candles15M = await getCandles(symbol, '15m', 100);
     if (!candles15M || candles15M.length < EMA20_PERIOD + 5) {
       await sleep(50);
