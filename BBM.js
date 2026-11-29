@@ -12,16 +12,16 @@ const __dirname = path.dirname(__filename);
 const DB_FILE = path.join(__dirname, 'sent_ema.json');
 
 // Cấu hình thời gian Cooldown tách riêng cho 2 nhánh
-const SHORT_COOLDOWN_TIME = 1 * 60 * 60 * 1000; // Nhánh SHORT: Cooldown 1 giờ
+const SHORT_COOLDOWN_TIME = 2 * 60 * 60 * 1000; // Nhánh SHORT: Cooldown 2 giờ
 const CLOSE_COOLDOWN_TIME = 4 * 60 * 60 * 1000; // Nhánh Đóng lệnh: Cooldown 4 giờ
 
 // Cấu hình các ngưỡng điều kiện
 const MIN_VOL_24H = 2_000_000;             // Volume 24h > 2 triệu USDT
 const MIN_DIFF_EMA20_15M = -3.0;           // diffema20 (15m) > -3%
-const MAX_DIFF_EMA20_15M = 1.0;            // diffema20 (15m) < 1%
+const MAX_DIFF_EMA20_15M = -1.0;           // diffema20 (15m) < -1%
 const MIN_HBB_5M = 3.0;                    // Hbb (5m) > 3%
 const MIN_ATR_5M = 0.7;                    // ATR% (5m) > 0.7%
-const MAX_DIFF_EMA20_5M = 1.0;             // diffema20 (5m) < 1%
+const MAX_DIFF_EMA20_5M = 0.0;             // diffema20 (5m) < 0%
 const MIN_BBT_5M = -0.5;                   // bbt (5m) > -0.5%
 const MAX_BBD_5M = 0.0;                    // bbd (5m) < 0% (điều kiện đóng lệnh)
 
@@ -277,7 +277,7 @@ async function runShortScanner() {
     const coinName = escapeHtml(shortName);
     const link = `https://www.okx.com/trade-swap/${symbol.toLowerCase()}`;
 
-    // 1. Lấy dữ liệu nến 15m và lọc -3% < diffema20 (15m) < 1%
+    // 1. Lấy dữ liệu nến 15m và lọc -3% < diffema20 (15m) < -1%
     const candles15M = await getCandles(symbol, '15m', 100);
     if (!candles15M || candles15M.length < EMA20_PERIOD + 5) {
       await sleep(50);
@@ -330,7 +330,7 @@ async function runShortScanner() {
     }
     counts.afterAtr_5M++;
 
-    // 5. Lọc diffema20 (5m) < 1%
+    // 5. Lọc diffema20 (5m) < 0%
     const diffema20_5M = getDiffEma(closed5MChronological, EMA20_PERIOD);
     if (diffema20_5M === null || diffema20_5M >= MAX_DIFF_EMA20_5M) {
       await sleep(50);
