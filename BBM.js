@@ -19,8 +19,9 @@ const CLOSE_COOLDOWN_TIME = 4 * 60 * 60 * 1000; // Nhánh Đóng lệnh: Cooldow
 const MIN_VOL_24H = 2_000_000;             // Volume 24h > 2 triệu USDT
 const MIN_DIFF_EMA20_15M = -2.0;           // diffema20 (15m) > -2%
 const MAX_DIFF_EMA20_15M = 1.0;            // diffema20 (15m) < 1%
-const MAX_DIFF_EMA20_1H = 2.0;             // diffema20 (1H) < 2%
-const MIN_HBB_5M = 4.0;                    // Hbb (5m) > 4%
+const MAX_DIFF_EMA20_1H = -1.0;            // diffema20 của 10 nến 1H < -1%
+const DIFF_EMA20_1H_CANDLES = 10;          // Số nến 1H để tính diffema20
+const MIN_HBB_5M = 3.0;                    // Hbb (5m) > 3%
 const MIN_ATR_5M = 0.7;                    // ATR% (5m) > 0.7%
 const MIN_BBT_5M = -0.5;                   // bbt (5m) > -0.5%
 const MAX_BBD_5M = 0.0;                    // bbd (5m) < 0% (điều kiện đóng lệnh)
@@ -106,14 +107,14 @@ function calculateEMAArray(closes, period) {
   return emaArray;
 }
 
-// Tính diffema theo chu kỳ `period` (%) từ danh sách nến đã đóng (thứ tự cũ -> mới)
-function getDiffEma(closedCandlesChronological, period) {
+// Tính diffema (%) theo chu kỳ EMA `period` trong khoảng `lookbackCandles` nến gần nhất
+function getDiffEma(closedCandlesChronological, period, lookbackCandles = period) {
   const closes = closedCandlesChronological.map((c) => parseFloat(c[4]));
   const emaSeries = calculateEMAArray(closes, period);
   const emaNewestFirst = [...emaSeries].reverse();
 
   const emaCandle1 = emaNewestFirst[0];
-  const emaCandleN = emaNewestFirst[period - 1];
+  const emaCandleN = emaNewestFirst[lookbackCandles - 1];
 
   if (emaCandle1 === null || emaCandleN === null || emaCandleN <= 0) {
     return null;
@@ -314,7 +315,7 @@ async function runShortScanner() {
       continue;
     }
 
-    // 3. Lọc Hbb (5m) > 4%
+    // 3. Lọc Hbb (5m) > 3%
     const hbbPercent5M = ((bb5M.upper - bb5M.lower) / bb5M.lower) * 100;
     if (hbbPercent5M <= MIN_HBB_5M) {
       await sleep(50);
@@ -356,9 +357,9 @@ async function runShortScanner() {
     }
     counts.afterCooldown++;
 
-    // 7. Gọi thêm nến 1H để xét điều kiện diffema20 (1H) < 2%
+    // 7. Gọi thêm nến 1H để xét điều kiện diffema20 của 10 nến 1H < -1%
     const candles1H = await getCandles(symbol, '1H', 100);
-    if (!candles1H || candles1H.length < EMA20_PERIOD + 5) {
+    if (!candles1H || candles1H.length < EMA20_PERIOD + DIFF_EMA20_1H_CANDLES) {
       await sleep(50);
       continue;
     }
@@ -366,7 +367,11 @@ async function runShortScanner() {
     const closed1HNewestFirst = candles1H.slice(1);
     const closed1HChronological = [...closed1HNewestFirst].reverse();
 
-    const diffema20_1H = getDiffEma(closed1HChronological, EMA20_PERIOD);
+    const diffema20_1H = getDiffEma(
+      closed1HChronological,
+      EMA20_PERIOD,
+      DIFF_EMA20_1H_CANDLES
+    );
     if (diffema20_1H === null || diffema20_1H >= MAX_DIFF_EMA20_1H) {
       await sleep(50);
       continue;
@@ -386,14 +391,14 @@ async function runShortScanner() {
     const bbt5MStr = `${bbtPercent5M >= 0 ? '+' : ''}${bbtPercent5M.toFixed(2)}%`;
 
     console.log(
-      `[SHORT SIGNAL] ${symbol} | Vol24h: ${volStr} | diffema20 (15m): ${diff15MStr} | diffema20 (1H): ${diff1HStr} | Hbb (5m): ${hbb5MStr} | ATR (5m): ${atr5MStr} | bbt (5m): ${bbt5MStr}`
+      `[SHORT SIGNAL] ${symbol} | Vol24h: ${volStr} | diffema20 (15m): ${diff15MStr} | diffema20 (10 nến 1H): ${diff1HStr} | Hbb (5m): ${hbb5MStr} | ATR (5m): ${atr5MStr} | bbt (5m): ${bbt5MStr}`
     );
 
     const msg =
       `<b>🔴 SHORT ${coinName}</b>\n` +
       `• Vol 24h: <b>${volStr} USDT</b>\n` +
       `• diffema20 (15m): <b>${diff15MStr}</b>\n` +
-      `• diffema20 (1H): <b>${diff1HStr}</b>\n` +
+      `• diffema20 (10 nến 1H): <b>${diff1HStr}</b>\n` +
       `• Hbb (5m): <b>${hbb5MStr}</b>\n` +
       `• ATR (5m): <b>${atr5MStr}</b>\n` +
       `• bbt (5m): <b>${bbt5MStr}</b>\n` +
@@ -415,7 +420,7 @@ async function runShortScanner() {
   console.log(`5. Sau lọc ATR (5m) > ${MIN_ATR_5M}%: ${counts.afterAtr_5M}`);
   console.log(`6. Sau lọc bbt (5m) > ${MIN_BBT_5M}%: ${counts.afterBbt_5M}`);
   console.log(`7. Sau lọc Cooldown (1H): ${counts.afterCooldown}`);
-  console.log(`8. Sau lọc diffema20 (1H) < ${MAX_DIFF_EMA20_1H}%: ${counts.afterDiffEma20_1H}`);
+  console.log(`8. Sau lọc diffema20 (${DIFF_EMA20_1H_CANDLES} nến 1H) < ${MAX_DIFF_EMA20_1H}%: ${counts.afterDiffEma20_1H}`);
   console.log(`9. Đã gửi Telegram SHORT: ${counts.telegramSent}`);
   console.log('----------------------------\n');
 }
