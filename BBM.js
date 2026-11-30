@@ -17,8 +17,7 @@ const CLOSE_COOLDOWN_TIME = 4 * 60 * 60 * 1000; // Nhánh Đóng lệnh: Cooldow
 
 // Cấu hình các ngưỡng điều kiện
 const MIN_VOL_24H = 2_000_000;             // Volume 24h > 2 triệu USDT
-const MIN_DIFF_EMA20_15M = -2.0;           // diffema20 (15m) > -2%
-const MAX_DIFF_EMA20_15M = 1.0;            // diffema20 (15m) < 1%
+const MIN_DIFF_EMA20_15M = 0.0;            // diffema20 (15m) > 0%
 const MAX_DIFF_EMA20_1H = -1.0;            // diffema20 của 10 nến 1H < -1%
 const DIFF_EMA20_1H_CANDLES = 10;          // Số nến 1H để tính diffema20
 const MIN_HBB_5M = 3.0;                    // Hbb (5m) > 3%
@@ -278,7 +277,7 @@ async function runShortScanner() {
     const coinName = escapeHtml(shortName);
     const link = `https://www.okx.com/trade-swap/${symbol.toLowerCase()}`;
 
-    // 1. Lấy dữ liệu nến 15m và lọc -2% < diffema20 (15m) < 1%
+    // 1. Lấy dữ liệu nến 15m và lọc diffema20 (15m) > 0%
     const candles15M = await getCandles(symbol, '15m', 100);
     if (!candles15M || candles15M.length < EMA20_PERIOD + 5) {
       await sleep(50);
@@ -289,11 +288,7 @@ async function runShortScanner() {
     const closed15MChronological = [...closed15MNewestFirst].reverse();
 
     const diffema20_15M = getDiffEma(closed15MChronological, EMA20_PERIOD);
-    if (
-      diffema20_15M === null ||
-      diffema20_15M <= MIN_DIFF_EMA20_15M ||
-      diffema20_15M >= MAX_DIFF_EMA20_15M
-    ) {
+    if (diffema20_15M === null || diffema20_15M <= MIN_DIFF_EMA20_15M) {
       await sleep(50);
       continue;
     }
@@ -415,7 +410,7 @@ async function runShortScanner() {
   console.log('\n--- THỐNG KÊ NHÁNH SHORT ---');
   console.log(`1. Tổng cặp USDT-SWAP: ${counts.totalSwaps}`);
   console.log(`2. Sau lọc Vol 24h > ${MIN_VOL_24H / 1_000_000}M: ${counts.afterVol24h}`);
-  console.log(`3. Sau lọc ${MIN_DIFF_EMA20_15M}% < diffema20 (15m) < ${MAX_DIFF_EMA20_15M}%: ${counts.afterDiffEma20_15M}`);
+  console.log(`3. Sau lọc diffema20 (15m) > ${MIN_DIFF_EMA20_15M}%: ${counts.afterDiffEma20_15M}`);
   console.log(`4. Sau lọc Hbb (5m) > ${MIN_HBB_5M}%: ${counts.afterHbb_5M}`);
   console.log(`5. Sau lọc ATR (5m) > ${MIN_ATR_5M}%: ${counts.afterAtr_5M}`);
   console.log(`6. Sau lọc bbt (5m) > ${MIN_BBT_5M}%: ${counts.afterBbt_5M}`);
