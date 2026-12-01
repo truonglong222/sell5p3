@@ -19,6 +19,7 @@ const CLOSE_COOLDOWN_TIME = 3 * 60 * 60 * 1000; // Nhánh Đóng lệnh: Cooldow
 const MIN_VOL_24H = 2_000_000;             // Volume 24h > 2 triệu USDT
 const MAX_DIFF_EMA20_1H = -3.0;            // diffema20 (1H) < -3%
 const MIN_DIFF_EMA20_5M = 0.0;             // diffema20 của 20 nến 5m > 0%
+const MAX_DIFF_EMA20_5M = 2.0;             // diffema20 của 20 nến 5m < 2%
 const DIFF_EMA20_5M_CANDLES = 20;          // Số nến 5m để tính diffema20
 const MIN_HBB_5M = 3.0;                    // Hbb (5m) > 3%
 const MIN_ATR_5M = 0.7;                    // ATR% (5m) > 0.7%
@@ -304,13 +305,17 @@ async function runShortScanner() {
     const closed5MNewestFirst = candles5M.slice(1);
     const closed5MChronological = [...closed5MNewestFirst].reverse();
 
-    // 3. Lọc diffema20 của 20 nến 5m > 0%
+    // 3. Lọc 0% < diffema20 của 20 nến 5m < 2%
     const diffema20_5M = getDiffEma(
       closed5MChronological,
       EMA20_PERIOD,
       DIFF_EMA20_5M_CANDLES
     );
-    if (diffema20_5M === null || diffema20_5M <= MIN_DIFF_EMA20_5M) {
+    if (
+      diffema20_5M === null ||
+      diffema20_5M <= MIN_DIFF_EMA20_5M ||
+      diffema20_5M >= MAX_DIFF_EMA20_5M
+    ) {
       await sleep(50);
       continue;
     }
@@ -402,7 +407,7 @@ async function runShortScanner() {
   console.log(`1. Tổng cặp USDT-SWAP: ${counts.totalSwaps}`);
   console.log(`2. Sau lọc Vol 24h > ${MIN_VOL_24H / 1_000_000}M: ${counts.afterVol24h}`);
   console.log(`3. Sau lọc diffema20 (1H) less than ${MAX_DIFF_EMA20_1H}%: ${counts.afterDiffEma20_1H}`);
-  console.log(`4. Sau lọc diffema20 (${DIFF_EMA20_5M_CANDLES} nến 5m) > ${MIN_DIFF_EMA20_5M}%: ${counts.afterDiffEma20_5M}`);
+  console.log(`4. Sau lọc ${MIN_DIFF_EMA20_5M}% less than diffema20 (${DIFF_EMA20_5M_CANDLES} nến 5m) less than ${MAX_DIFF_EMA20_5M}%: ${counts.afterDiffEma20_5M}`);
   console.log(`5. Sau lọc Hbb (5m) > ${MIN_HBB_5M}%: ${counts.afterHbb_5M}`);
   console.log(`6. Sau lọc ATR (5m) > ${MIN_ATR_5M}%: ${counts.afterAtr_5M}`);
   console.log(`7. Sau lọc bbt (5m) > ${MIN_BBT_5M}%: ${counts.afterBbt_5M}`);
