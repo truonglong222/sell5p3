@@ -12,19 +12,21 @@ const __dirname = path.dirname(__filename);
 const DB_FILE = path.join(__dirname, 'sent_ema.json');
 
 // Cấu hình thời gian Cooldown tách riêng cho 2 nhánh
-const SHORT_COOLDOWN_TIME = 2 * 60 * 60 * 1000; // Nhánh SHORT: Cooldown 1 giờ
+const SHORT_COOLDOWN_TIME = 2 * 60 * 60 * 1000; // Nhánh SHORT: Cooldown 2 giờ
 const CLOSE_COOLDOWN_TIME = 3 * 60 * 60 * 1000; // Nhánh Đóng lệnh: Cooldown 3 giờ
 
 // Cấu hình các ngưỡng điều kiện
 const MIN_VOL_24H = 2_000_000;             // Volume 24h > 2 triệu USDT
 const MAX_DIFF_EMA20_1H = -3.0;            // diffema20 (1H) < -3%
 const MIN_BBT_1H = 0.0;                    // bbt (1H) > 0%
+const MAX_DIFF_EMA20_5M_10 = 0.5;          // diffema20 (5m, 10 nến) < 0.5%
 const MIN_HBB_5M = 3.0;                    // Hbb (5m) > 3%
 const MIN_ATR_5M = 0.7;                    // ATR% (5m) > 0.7%
 const MIN_BBT_5M = -0.5;                   // bbt (5m) > -0.5%
 const MAX_BBD_5M = 0.0;                    // bbd (5m) < 0% (điều kiện đóng lệnh)
 
 const EMA20_PERIOD = 20;                   // Chu kỳ EMA 20
+const EMA20_5M_LOOKBACK = 10;              // Số nến lookback tính diffema20 trên khung 5m
 const BB_PERIOD = 20;                      // Chu kỳ Bollinger Bands 20
 const BB_STD_DEV = 2;                      // Độ lệch chuẩn Bollinger Bands 2
 const ATR_PERIOD = 14;                     // Chu kỳ ATR 14
@@ -250,7 +252,7 @@ async function sendTelegramMessage(message) {
 }
 
 // =========================================================================
-// NHÁNH 1: QUÉT TÍN HIỆU VÀO LỆNH SHORT (COOLDOWN 1H)
+// NHÁNH 1: QUÉT TÍN HIỆU VÀO LỆNH SHORT
 // =========================================================================
 async function runShortScanner() {
   console.log('=== [NHÁNH 1] BẮT ĐẦU QUÉT TÍN HIỆU SHORT ===\n');
@@ -263,6 +265,7 @@ async function runShortScanner() {
     afterVol24h: targetCoins.length,
     afterDiffEma20_1H: 0,
     afterBbt_1H: 0,
+    afterDiffEma20_5M: 0,
     afterHbb_5M: 0,
     afterAtr_5M: 0,
     afterBbt_5M: 0,
@@ -310,7 +313,7 @@ async function runShortScanner() {
 
     // 3. Gọi nến 5m của những coin thỏa điều kiện khung 1H
     const candles5M = await getCandles(symbol, '5m', 100);
-    if (!candles5M || candles5M.length < Math.max(BB_PERIOD, ATR_PERIOD) + 5) {
+    if (!candles5M || candles5M.length < Math.max(EMA20_PERIOD + EMA20_5M_LOOKBACK, BB_PERIOD, ATR_PERIOD) + 5) {
       await sleep(50);
       continue;
     }
@@ -318,7 +321,15 @@ async function runShortScanner() {
     const closed5MNewestFirst = candles5M.slice(1);
     const closed5MChronological = [...closed5MNewestFirst].reverse();
 
-    // 4. Tính Bollinger Bands (5m) và lọc Hbb (5m) > 3%
+    // 4. Lọc diffema20 của 10 nến 5m < 0.5%
+    const diffema20_5M = getDiffEma(closed5MChronological, EMA20_PERIOD, EMA20_5M_LOOKBACK);
+    if (diffema20_5M === null || diffema20_5M >= MAX_DIFF_EMA20_5M_10) {
+      await sleep(50);
+      continue;
+    }
+    counts.afterDiffEma20_5M++;
+
+    // 5. Tính Bollinger Bands (5m) và lọc Hbb (5m) > 3%
     const bb5M = calculateLatestBB(closed5MChronological, BB_PERIOD, BB_STD_DEV);
     if (!bb5M || bb5M.upper <= 0 || bb5M.lower <= 0) {
       await sleep(50);
@@ -332,7 +343,7 @@ async function runShortScanner() {
     }
     counts.afterHbb_5M++;
 
-    // 5. Lọc ATR (5m) > 0.7% ngay sau khi tính Hbb
+    // 6. Lọc ATR (5m) > 0.7% ngay sau khi tính Hbb
     const atrPercent5M = calculateLatestATRPercent(closed5MChronological, ATR_PERIOD);
     if (atrPercent5M === null || atrPercent5M <= MIN_ATR_5M) {
       await sleep(50);
@@ -340,7 +351,7 @@ async function runShortScanner() {
     }
     counts.afterAtr_5M++;
 
-    // 6. Lọc bbt (5m) > -0.5%
+    // 7. Lọc bbt (5m) > -0.5%
     const highCandle1_5M = parseFloat(closed5MNewestFirst[0][2]);
     if (highCandle1_5M <= 0) {
       await sleep(50);
@@ -354,7 +365,7 @@ async function runShortScanner() {
     }
     counts.afterBbt_5M++;
 
-    // 7. Kiểm tra Cooldown riêng của nhánh SHORT (1H)
+    // 8. Kiểm tra Cooldown riêng của nhánh SHORT
     const shortSignalKey = `${symbol}_SHORT_BBT_EMA20`;
     const closeTrackerKey = `${symbol}_CLOSE_TRACKER`;
     const latestLog = loadSentLog();
@@ -366,7 +377,7 @@ async function runShortScanner() {
     }
     counts.afterCooldown++;
 
-    // Lưu cả mốc countdown 1H cho nhánh SHORT và mốc countdown 3H cho nhánh Đóng lệnh
+    // Lưu cả mốc countdown cho nhánh SHORT và mốc countdown 3H cho nhánh Đóng lệnh
     latestLog[shortSignalKey] = currentTime;
     latestLog[closeTrackerKey] = currentTime;
     saveSentLog(latestLog);
@@ -374,12 +385,13 @@ async function runShortScanner() {
     const volStr = `${(coin.volUsdt / 1_000_000).toFixed(2)}M`;
     const diff1HStr = `${diffema20_1H >= 0 ? '+' : ''}${diffema20_1H.toFixed(2)}%`;
     const bbt1HStr = `${bbtPercent1H >= 0 ? '+' : ''}${bbtPercent1H.toFixed(2)}%`;
+    const diff5MStr = `${diffema20_5M >= 0 ? '+' : ''}${diffema20_5M.toFixed(2)}%`;
     const hbb5MStr = `${hbbPercent5M.toFixed(2)}%`;
     const atr5MStr = `${atrPercent5M.toFixed(2)}%`;
     const bbt5MStr = `${bbtPercent5M >= 0 ? '+' : ''}${bbtPercent5M.toFixed(2)}%`;
 
     console.log(
-      `[SHORT SIGNAL] ${symbol} | Vol24h: ${volStr} | diffema20 (1H): ${diff1HStr} | bbt (1H): ${bbt1HStr} | Hbb (5m): ${hbb5MStr} | ATR (5m): ${atr5MStr} | bbt (5m): ${bbt5MStr}`
+      `[SHORT SIGNAL] ${symbol} | Vol24h: ${volStr} | diffema20 (1H): ${diff1HStr} | bbt (1H): ${bbt1HStr} | diffema20 (5m-10): ${diff5MStr} | Hbb (5m): ${hbb5MStr} | ATR (5m): ${atr5MStr} | bbt (5m): ${bbt5MStr}`
     );
 
     const msg =
@@ -387,6 +399,7 @@ async function runShortScanner() {
       `• Vol 24h: <b>${volStr} USDT</b>\n` +
       `• diffema20 (1H): <b>${diff1HStr}</b>\n` +
       `• bbt (1H): <b>${bbt1HStr}</b>\n` +
+      `• diffema20 (5m - 10 nến): <b>${diff5MStr}</b>\n` +
       `• Hbb (5m): <b>${hbb5MStr}</b>\n` +
       `• ATR (5m): <b>${atr5MStr}</b>\n` +
       `• bbt (5m): <b>${bbt5MStr}</b>\n` +
@@ -405,11 +418,12 @@ async function runShortScanner() {
   console.log(`2. Sau lọc Vol 24h > ${MIN_VOL_24H / 1_000_000}M: ${counts.afterVol24h}`);
   console.log(`3. Sau lọc diffema20 (1H) less than ${MAX_DIFF_EMA20_1H}%: ${counts.afterDiffEma20_1H}`);
   console.log(`4. Sau lọc bbt (1H) > ${MIN_BBT_1H}%: ${counts.afterBbt_1H}`);
-  console.log(`5. Sau lọc Hbb (5m) > ${MIN_HBB_5M}%: ${counts.afterHbb_5M}`);
-  console.log(`6. Sau lọc ATR (5m) > ${MIN_ATR_5M}%: ${counts.afterAtr_5M}`);
-  console.log(`7. Sau lọc bbt (5m) > ${MIN_BBT_5M}%: ${counts.afterBbt_5M}`);
-  console.log(`8. Sau lọc Cooldown (1H): ${counts.afterCooldown}`);
-  console.log(`9. Đã gửi Telegram SHORT: ${counts.telegramSent}`);
+  console.log(`5. Sau lọc diffema20 (5m, 10 nến) less than ${MAX_DIFF_EMA20_5M_10}%: ${counts.afterDiffEma20_5M}`);
+  console.log(`6. Sau lọc Hbb (5m) > ${MIN_HBB_5M}%: ${counts.afterHbb_5M}`);
+  console.log(`7. Sau lọc ATR (5m) > ${MIN_ATR_5M}%: ${counts.afterAtr_5M}`);
+  console.log(`8. Sau lọc bbt (5m) > ${MIN_BBT_5M}%: ${counts.afterBbt_5M}`);
+  console.log(`9. Sau lọc Cooldown (2H): ${counts.afterCooldown}`);
+  console.log(`10. Đã gửi Telegram SHORT: ${counts.telegramSent}`);
   console.log('----------------------------\n');
 }
 
