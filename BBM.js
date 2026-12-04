@@ -11,22 +11,24 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DB_FILE = path.join(__dirname, 'sent_ema.json');
 
-// Cấu hình thời gian Cooldown tách riêng cho 2 nhánh
-const SHORT_COOLDOWN_TIME = 2 * 60 * 60 * 1000; // Nhánh SHORT: Cooldown 2 giờ
-const CLOSE_COOLDOWN_TIME = 3 * 60 * 60 * 1000; // Nhánh Đóng lệnh: Cooldown 3 giờ
+// Cấu hình thời gian Cooldown / Countdown 4H cho cả 2 nhánh
+const SHORT_COOLDOWN_TIME = 4 * 60 * 60 * 1000; // Nhánh SHORT: Cooldown 4 giờ
+const CLOSE_COOLDOWN_TIME = 4 * 60 * 60 * 1000; // Nhánh Đóng lệnh: Countdown 4 giờ
 
 // Cấu hình các ngưỡng điều kiện
 const MIN_VOL_24H = 2_000_000;             // Volume 24h > 2 triệu USDT
 const MIN_BBT_15M = 0.0;                   // bbt (15m) > 0%
+const MAX_BBT_15M = 1.0;                   // bbt (15m) < 1%
 const MIN_HBB_15M = 3.0;                   // Hbb (15m) > 3%
 const MAX_DIFF_EMA20_15M = 1.0;            // diffema20 (15m) < 1%
 const MAX_DIFF_EMA40_1H = -5.0;            // diffema40 (1H) < -5%
-const MAX_BBD_15M = 0.0;                   // bbd (15m) < 0% (điều kiện đóng lệnh)
+const MAX_BBD_15M = 1.0;                   // bbd (15m) < 1% (điều kiện đóng lệnh)
 
 const EMA20_PERIOD = 20;                   // Chu kỳ EMA 20
 const EMA40_PERIOD = 40;                   // Chu kỳ EMA 40
 const BB_PERIOD = 20;                      // Chu kỳ Bollinger Bands 20
 const BB_STD_DEV = 2;                      // Độ lệch chuẩn Bollinger Bands 2
+const ATR_PERIOD = 14;                     // Chu kỳ ATR 14
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -140,6 +142,44 @@ function calculateLatestBB(closedCandlesChronological, period = 20, multiplier =
   };
 }
 
+// Tính ATR% (Wilder's Smoothing) tại nến vừa đóng (thứ tự cũ -> mới)
+function calculateLatestATRPercent(closedCandlesChronological, period = 14) {
+  if (closedCandlesChronological.length < period + 1) return null;
+
+  const trList = [];
+  for (let i = 1; i < closedCandlesChronological.length; i++) {
+    const high = parseFloat(closedCandlesChronological[i][2]);
+    const low = parseFloat(closedCandlesChronological[i][3]);
+    const prevClose = parseFloat(closedCandlesChronological[i - 1][4]);
+
+    const tr = Math.max(
+      high - low,
+      Math.abs(high - prevClose),
+      Math.abs(low - prevClose)
+    );
+    trList.push(tr);
+  }
+
+  if (trList.length < period) return null;
+
+  let atr = 0;
+  for (let i = 0; i < period; i++) {
+    atr += trList[i];
+  }
+  atr /= period;
+
+  for (let i = period; i < trList.length; i++) {
+    atr = (atr * (period - 1) + trList[i]) / period;
+  }
+
+  const latestClose = parseFloat(
+    closedCandlesChronological[closedCandlesChronological.length - 1][4]
+  );
+  if (latestClose <= 0) return null;
+
+  return (atr / latestClose) * 100;
+}
+
 // Lấy danh sách USDT-SWAP và chỉ lọc Volume 24h > 2M USDT
 async function getFilteredMarkets() {
   let totalSwaps = 0;
@@ -239,7 +279,7 @@ async function runScanner() {
 
     // 1. Gọi dữ liệu nến 15m của coin
     const candles15M = await getCandles(symbol, '15m', 100);
-    if (!candles15M || candles15M.length < Math.max(BB_PERIOD, EMA20_PERIOD * 2) + 5) {
+    if (!candles15M || candles15M.length < Math.max(BB_PERIOD, EMA20_PERIOD * 2, ATR_PERIOD) + 5) {
       await sleep(50);
       continue;
     }
@@ -260,9 +300,9 @@ async function runScanner() {
     const bbdPercent15M = ((lowCandle1_15M - bb15M.lower) / bb15M.lower) * 100;
 
     // ---------------------------------------------------------------------
-    // NHÁNH 1: NẾU bbt (15m) > 0% -> ĐƯA VÀO XÉT CÁC ĐIỀU KIỆN BÁO SHORT
+    // NHÁNH 1: NẾU 0% < bbt (15m) < 1% -> ĐƯA VÀO XÉT CÁC ĐIỀU KIỆN BÁO SHORT
     // ---------------------------------------------------------------------
-    if (bbtPercent15M > MIN_BBT_15M) {
+    if (bbtPercent15M > MIN_BBT_15M && bbtPercent15M < MAX_BBT_15M) {
       counts.afterBbt_15M++;
 
       const hbbPercent15M = ((bb15M.upper - bb15M.lower) / bb15M.lower) * 100;
@@ -292,7 +332,10 @@ async function runScanner() {
               if (currentTime - lastShortSent >= SHORT_COOLDOWN_TIME) {
                 counts.afterShortCooldown++;
 
-                // Lưu mốc cooldown nhánh SHORT (2H) và kích hoạt countdown nhánh Đóng lệnh (3H)
+                // Tính thêm ATR% (15m) khi coin thỏa mãn tất cả điều kiện
+                const atrPercent15M = calculateLatestATRPercent(closed15MChronological, ATR_PERIOD);
+
+                // Lưu mốc cooldown nhánh SHORT (4H) và kích hoạt countdown nhánh Đóng lệnh (4H)
                 latestLog[shortSignalKey] = currentTime;
                 latestLog[closeTrackerKey] = currentTime;
                 saveSentLog(latestLog);
@@ -302,9 +345,10 @@ async function runScanner() {
                 const hbb15MStr = `${hbbPercent15M.toFixed(2)}%`;
                 const diff20_15MStr = `${diffema20_15M >= 0 ? '+' : ''}${diffema20_15M.toFixed(2)}%`;
                 const diff1HStr = `${diffema40_1H >= 0 ? '+' : ''}${diffema40_1H.toFixed(2)}%`;
+                const atr15MStr = atrPercent15M !== null ? `${atrPercent15M.toFixed(2)}%` : 'N/A';
 
                 console.log(
-                  `[SHORT SIGNAL] ${symbol} | Vol24h: ${volStr} | bbt (15m): ${bbt15MStr} | Hbb (15m): ${hbb15MStr} | diffema20 (15m): ${diff20_15MStr} | diffema40 (1H): ${diff1HStr}`
+                  `[SHORT SIGNAL] ${symbol} | Vol24h: ${volStr} | bbt (15m): ${bbt15MStr} | Hbb (15m): ${hbb15MStr} | diffema20 (15m): ${diff20_15MStr} | diffema40 (1H): ${diff1HStr} | ATR (15m): ${atr15MStr}`
                 );
 
                 const msg =
@@ -314,6 +358,7 @@ async function runScanner() {
                   `• Hbb (15m): <b>${hbb15MStr}</b>\n` +
                   `• diffema20 (15m): <b>${diff20_15MStr}</b>\n` +
                   `• diffema40 (1H): <b>${diff1HStr}</b>\n` +
+                  `• ATR (15m): <b>${atr15MStr}</b>\n` +
                   `<a href="${link}">🔗 Giao dịch OKX</a>`;
 
                 const isSent = await sendTelegramMessage(msg);
@@ -328,14 +373,14 @@ async function runScanner() {
     }
 
     // ---------------------------------------------------------------------
-    // NHÁNH 2: NẾU bbd (15m) < 0% VÀ ĐANG TRONG DANH SÁCH COUNTDOWN -> BÁO ĐÓNG LỆNH
+    // NHÁNH 2: NẾU bbd (15m) < 1% VÀ ĐANG TRONG DANH SÁCH COUNTDOWN -> BÁO ĐÓNG LỆNH
     // ---------------------------------------------------------------------
     if (bbdPercent15M < MAX_BBD_15M) {
       const latestLog = loadSentLog();
       const trackerKey = `${symbol}_CLOSE_TRACKER`;
       const trackerTime = latestLog[trackerKey] || 0;
 
-      // Kiểm tra coin có đang nằm trong danh sách countdown 3H hay không
+      // Kiểm tra coin có đang nằm trong danh sách countdown 4H hay không
       if (trackerTime > 0 && currentTime - trackerTime < CLOSE_COOLDOWN_TIME) {
         const closeAlertKey = `${symbol}_CLOSE_ALERT`;
         const lastCloseAlertTime = latestLog[closeAlertKey] || 0;
@@ -368,11 +413,11 @@ async function runScanner() {
   console.log('\n--- THỐNG KÊ TỔNG HỢP ---');
   console.log(`1. Tổng cặp USDT-SWAP: ${counts.totalSwaps}`);
   console.log(`2. Sau lọc Vol 24h > ${MIN_VOL_24H / 1_000_000}M: ${counts.afterVol24h}`);
-  console.log(`3. Sau lọc bbt (15m) > ${MIN_BBT_15M}%: ${counts.afterBbt_15M}`);
+  console.log(`3. Sau lọc ${MIN_BBT_15M}% less than bbt (15m) less than ${MAX_BBT_15M}%: ${counts.afterBbt_15M}`);
   console.log(`4. Sau lọc Hbb (15m) > ${MIN_HBB_15M}%: ${counts.afterHbb_15M}`);
   console.log(`5. Sau lọc diffema20 (15m) less than ${MAX_DIFF_EMA20_15M}%: ${counts.afterDiffEma20_15M}`);
   console.log(`6. Sau lọc diffema40 (1H) less than ${MAX_DIFF_EMA40_1H}%: ${counts.afterDiffEma40_1H}`);
-  console.log(`7. Sau lọc Cooldown SHORT (2H): ${counts.afterShortCooldown}`);
+  console.log(`7. Sau lọc Cooldown SHORT (4H): ${counts.afterShortCooldown}`);
   console.log(`8. Đã gửi Telegram SHORT: ${counts.shortTelegramSent}`);
   console.log(`9. Đã gửi Telegram Đóng lệnh: ${counts.closeTelegramSent}`);
   console.log('-------------------------\n');
