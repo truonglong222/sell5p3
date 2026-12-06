@@ -20,7 +20,7 @@ const MIN_VOL_24H = 2_000_000;             // Volume 24h > 2 triệu USDT
 const MIN_BBT_15M = 0.0;                   // bbt (15m) > 0%
 const MAX_BBT_15M = 1.0;                   // bbt (15m) < 1%
 const MIN_HBB_15M = 3.0;                   // Hbb (15m) > 3%
-const MAX_DIFF_EMA20_15M = -0.5;           // diffema20 (15m) < -0.5%
+const MAX_DIFF_EMA20_15M = -2.0;           // diffema20 (15m) < -2%
 const MAX_DIFF_EMA40_1H = -5.0;            // diffema40 (1H) < -5%
 const MAX_BBD_15M = 1.0;                   // bbd (15m) < 1% (điều kiện đóng lệnh)
 
@@ -309,7 +309,7 @@ async function runScanner() {
       if (hbbPercent15M > MIN_HBB_15M) {
         counts.afterHbb_15M++;
 
-        // Kiểm tra diffema20 (15m) < -0.5%
+        // Kiểm tra diffema20 (15m) < -2%
         const diffema20_15M = getDiffEma(closed15MChronological, EMA20_PERIOD);
         if (diffema20_15M !== null && diffema20_15M < MAX_DIFF_EMA20_15M) {
           counts.afterDiffEma20_15M++;
@@ -413,10 +413,10 @@ async function runScanner() {
   console.log('\n--- THỐNG KÊ TỔNG HỢP ---');
   console.log(`1. Tổng cặp USDT-SWAP: ${counts.totalSwaps}`);
   console.log(`2. Sau lọc Vol 24h > ${MIN_VOL_24H / 1_000_000}M: ${counts.afterVol24h}`);
-  console.log(`3. Sau lọc ${MIN_BBT_15M}% less than bbt (15m) less than ${MAX_BBT_15M}%: ${counts.afterBbt_15M}`);
+  console.log(`3. Sau lọc ${MIN_BBT_15M}% < bbt (15m) < ${MAX_BBT_15M}%: ${counts.afterBbt_15M}`);
   console.log(`4. Sau lọc Hbb (15m) > ${MIN_HBB_15M}%: ${counts.afterHbb_15M}`);
-  console.log(`5. Sau lọc diffema20 (15m) less than ${MAX_DIFF_EMA20_15M}%: ${counts.afterDiffEma20_15M}`);
-  console.log(`6. Sau lọc diffema40 (1H) less than ${MAX_DIFF_EMA40_1H}%: ${counts.afterDiffEma40_1H}`);
+  console.log(`5. Sau lọc diffema20 (15m) < ${MAX_DIFF_EMA20_15M}%: ${counts.afterDiffEma20_15M}`);
+  console.log(`6. Sau lọc diffema40 (1H) < ${MAX_DIFF_EMA40_1H}%: ${counts.afterDiffEma40_1H}`);
   console.log(`7. Sau lọc Cooldown SHORT (4H): ${counts.afterShortCooldown}`);
   console.log(`8. Đã gửi Telegram SHORT: ${counts.shortTelegramSent}`);
   console.log(`9. Đã gửi Telegram Đóng lệnh: ${counts.closeTelegramSent}`);
