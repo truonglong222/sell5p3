@@ -22,7 +22,7 @@ const MAX_BBT_15M = 1.0;                   // bbt (15m - nến hiện tại) < 1
 const MIN_HBB_15M = 4.0;                   // Hbb (15m) > 4%
 const MAX_DIFF_EMA20_15M = -2.0;           // diffema20 (15m) < -2%
 const MAX_DIFF_EMA40_1H = -5.0;            // diffema40 (1H) < -5%
-const MAX_BBM_15M = 0.5;                   // bbm (15m) < 0.5% (điều kiện đóng lệnh)
+const MAX_BBM_15M = 0.5;                   // bbm (15m) < 0.5% + nến 15m vừa đóng đỏ (điều kiện đóng lệnh)
 
 const EMA20_PERIOD = 20;                   // Chu kỳ EMA 20
 const EMA40_PERIOD = 40;                   // Chu kỳ EMA 40
@@ -289,8 +289,12 @@ async function runScanner() {
     const closed15MChronological = [...closed15MNewestFirst].reverse();
 
     const bb15M = calculateLatestBB(closed15MChronological, BB_PERIOD, BB_STD_DEV);
-    const currentHigh15M = parseFloat(currentCandle15M[2]);       // High của nến 15m hiện tại
-    const lowClosedCandle1_15M = parseFloat(closed15MNewestFirst[0][3]); // Low của nến 15m vừa đóng
+    const currentHigh15M = parseFloat(currentCandle15M[2]); // High của nến 15m hiện tại
+
+    // Thông số của nến 15m vừa đóng
+    const openClosedCandle1_15M = parseFloat(closed15MNewestFirst[0][1]);
+    const lowClosedCandle1_15M = parseFloat(closed15MNewestFirst[0][3]);
+    const closeClosedCandle1_15M = parseFloat(closed15MNewestFirst[0][4]);
 
     if (
       !bb15M ||
@@ -298,7 +302,9 @@ async function runScanner() {
       bb15M.middle <= 0 ||
       bb15M.lower <= 0 ||
       currentHigh15M <= 0 ||
-      lowClosedCandle1_15M <= 0
+      openClosedCandle1_15M <= 0 ||
+      lowClosedCandle1_15M <= 0 ||
+      closeClosedCandle1_15M <= 0
     ) {
       await sleep(50);
       continue;
@@ -306,6 +312,7 @@ async function runScanner() {
 
     const bbtPercent15M = ((currentHigh15M - bb15M.upper) / bb15M.upper) * 100;
     const bbmPercent15M = ((lowClosedCandle1_15M - bb15M.middle) / bb15M.middle) * 100;
+    const isClosedCandle15MRed = closeClosedCandle1_15M < openClosedCandle1_15M;
 
     // ---------------------------------------------------------------------
     // NHÁNH 1: NẾU 0% < bbt (15m hiện tại) < 1% -> ĐƯA VÀO XÉT CÁC ĐIỀU KIỆN BÁO SHORT
@@ -381,9 +388,9 @@ async function runScanner() {
     }
 
     // ---------------------------------------------------------------------
-    // NHÁNH 2: NẾU bbm (15m) < 0.5% VÀ ĐANG TRONG DANH SÁCH COUNTDOWN -> BÁO ĐÓNG LỆNH
+    // NHÁNH 2: NẾU bbm (15m) < 0.5%, NẾN 15M VỪA ĐÓNG ĐỎ VÀ ĐANG TRONG COUNTDOWN -> BÁO ĐÓNG LỆNH
     // ---------------------------------------------------------------------
-    if (bbmPercent15M < MAX_BBM_15M) {
+    if (bbmPercent15M < MAX_BBM_15M && isClosedCandle15MRed) {
       const latestLog = loadSentLog();
       const trackerKey = `${symbol}_CLOSE_TRACKER`;
       const trackerTime = latestLog[trackerKey] || 0;
@@ -400,11 +407,11 @@ async function runScanner() {
 
           const bbmStr = `${bbmPercent15M >= 0 ? '+' : ''}${bbmPercent15M.toFixed(2)}%`;
 
-          console.log(`[CLOSE SIGNAL] ${symbol} | bbm (15m): ${bbmStr}`);
+          console.log(`[CLOSE SIGNAL] ${symbol} | bbm (15m): ${bbmStr} | Nến 15m đóng: Đỏ`);
 
           const msg =
             `<b>🟢 Đóng lệnh ${coinName}</b>\n` +
-            `• bbm (15m): <b>${bbmStr}</b>\n` +
+            `• bbm (15m): <b>${bbmStr}</b> (Nến 15m đỏ)\n` +
             `<a href="${link}">🔗 Giao dịch OKX</a>`;
 
           const isSent = await sendTelegramMessage(msg);
