@@ -17,8 +17,8 @@ const CLOSE_COOLDOWN_TIME = 4 * 60 * 60 * 1000; // Nhánh Đóng lệnh: Countdo
 
 // Cấu hình các ngưỡng điều kiện
 const MIN_VOL_24H = 2_000_000;             // Volume 24h > 2 triệu USDT
-const MIN_BBT_15M = 0.0;                   // bbt (15m) > 0%
-const MAX_BBT_15M = 1.0;                   // bbt (15m) < 1%
+const MIN_BBT_15M = 0.0;                   // bbt (15m - nến hiện tại) > 0%
+const MAX_BBT_15M = 1.0;                   // bbt (15m - nến hiện tại) < 1%
 const MIN_HBB_15M = 4.0;                   // Hbb (15m) > 4%
 const MAX_DIFF_EMA20_15M = -2.0;           // diffema20 (15m) < -2%
 const MAX_DIFF_EMA40_1H = -5.0;            // diffema40 (1H) < -5%
@@ -284,30 +284,31 @@ async function runScanner() {
       continue;
     }
 
-    const closed15MNewestFirst = candles15M.slice(1);
+    const currentCandle15M = candles15M[0];          // Nến 15m hiện tại đang chạy
+    const closed15MNewestFirst = candles15M.slice(1); // Các nến 15m đã đóng
     const closed15MChronological = [...closed15MNewestFirst].reverse();
 
     const bb15M = calculateLatestBB(closed15MChronological, BB_PERIOD, BB_STD_DEV);
-    const highCandle1_15M = parseFloat(closed15MNewestFirst[0][2]);
-    const lowCandle1_15M = parseFloat(closed15MNewestFirst[0][3]);
+    const currentHigh15M = parseFloat(currentCandle15M[2]);       // High của nến 15m hiện tại
+    const lowClosedCandle1_15M = parseFloat(closed15MNewestFirst[0][3]); // Low của nến 15m vừa đóng
 
     if (
       !bb15M ||
       bb15M.upper <= 0 ||
       bb15M.middle <= 0 ||
       bb15M.lower <= 0 ||
-      highCandle1_15M <= 0 ||
-      lowCandle1_15M <= 0
+      currentHigh15M <= 0 ||
+      lowClosedCandle1_15M <= 0
     ) {
       await sleep(50);
       continue;
     }
 
-    const bbtPercent15M = ((highCandle1_15M - bb15M.upper) / bb15M.upper) * 100;
-    const bbmPercent15M = ((lowCandle1_15M - bb15M.middle) / bb15M.middle) * 100;
+    const bbtPercent15M = ((currentHigh15M - bb15M.upper) / bb15M.upper) * 100;
+    const bbmPercent15M = ((lowClosedCandle1_15M - bb15M.middle) / bb15M.middle) * 100;
 
     // ---------------------------------------------------------------------
-    // NHÁNH 1: NẾU 0% < bbt (15m) < 1% -> ĐƯA VÀO XÉT CÁC ĐIỀU KIỆN BÁO SHORT
+    // NHÁNH 1: NẾU 0% < bbt (15m hiện tại) < 1% -> ĐƯA VÀO XÉT CÁC ĐIỀU KIỆN BÁO SHORT
     // ---------------------------------------------------------------------
     if (bbtPercent15M > MIN_BBT_15M && bbtPercent15M < MAX_BBT_15M) {
       counts.afterBbt_15M++;
