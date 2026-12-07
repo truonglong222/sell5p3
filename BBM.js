@@ -19,10 +19,10 @@ const CLOSE_COOLDOWN_TIME = 4 * 60 * 60 * 1000; // Nhánh Đóng lệnh: Countdo
 const MIN_VOL_24H = 2_000_000;             // Volume 24h > 2 triệu USDT
 const MIN_BBT_15M = 0.0;                   // bbt (15m) > 0%
 const MAX_BBT_15M = 1.0;                   // bbt (15m) < 1%
-const MIN_HBB_15M = 3.0;                   // Hbb (15m) > 3%
+const MIN_HBB_15M = 4.0;                   // Hbb (15m) > 4%
 const MAX_DIFF_EMA20_15M = -2.0;           // diffema20 (15m) < -2%
 const MAX_DIFF_EMA40_1H = -5.0;            // diffema40 (1H) < -5%
-const MAX_BBD_15M = 1.0;                   // bbd (15m) < 1% (điều kiện đóng lệnh)
+const MAX_BBM_15M = 0.5;                   // bbm (15m) < 0.5% (điều kiện đóng lệnh)
 
 const EMA20_PERIOD = 20;                   // Chu kỳ EMA 20
 const EMA40_PERIOD = 40;                   // Chu kỳ EMA 40
@@ -291,13 +291,20 @@ async function runScanner() {
     const highCandle1_15M = parseFloat(closed15MNewestFirst[0][2]);
     const lowCandle1_15M = parseFloat(closed15MNewestFirst[0][3]);
 
-    if (!bb15M || bb15M.upper <= 0 || bb15M.lower <= 0 || highCandle1_15M <= 0 || lowCandle1_15M <= 0) {
+    if (
+      !bb15M ||
+      bb15M.upper <= 0 ||
+      bb15M.middle <= 0 ||
+      bb15M.lower <= 0 ||
+      highCandle1_15M <= 0 ||
+      lowCandle1_15M <= 0
+    ) {
       await sleep(50);
       continue;
     }
 
     const bbtPercent15M = ((highCandle1_15M - bb15M.upper) / bb15M.upper) * 100;
-    const bbdPercent15M = ((lowCandle1_15M - bb15M.lower) / bb15M.lower) * 100;
+    const bbmPercent15M = ((lowCandle1_15M - bb15M.middle) / bb15M.middle) * 100;
 
     // ---------------------------------------------------------------------
     // NHÁNH 1: NẾU 0% < bbt (15m) < 1% -> ĐƯA VÀO XÉT CÁC ĐIỀU KIỆN BÁO SHORT
@@ -373,9 +380,9 @@ async function runScanner() {
     }
 
     // ---------------------------------------------------------------------
-    // NHÁNH 2: NẾU bbd (15m) < 1% VÀ ĐANG TRONG DANH SÁCH COUNTDOWN -> BÁO ĐÓNG LỆNH
+    // NHÁNH 2: NẾU bbm (15m) < 0.5% VÀ ĐANG TRONG DANH SÁCH COUNTDOWN -> BÁO ĐÓNG LỆNH
     // ---------------------------------------------------------------------
-    if (bbdPercent15M < MAX_BBD_15M) {
+    if (bbmPercent15M < MAX_BBM_15M) {
       const latestLog = loadSentLog();
       const trackerKey = `${symbol}_CLOSE_TRACKER`;
       const trackerTime = latestLog[trackerKey] || 0;
@@ -390,13 +397,13 @@ async function runScanner() {
           latestLog[closeAlertKey] = currentTime;
           saveSentLog(latestLog);
 
-          const bbdStr = `${bbdPercent15M >= 0 ? '+' : ''}${bbdPercent15M.toFixed(2)}%`;
+          const bbmStr = `${bbmPercent15M >= 0 ? '+' : ''}${bbmPercent15M.toFixed(2)}%`;
 
-          console.log(`[CLOSE SIGNAL] ${symbol} | bbd (15m): ${bbdStr}`);
+          console.log(`[CLOSE SIGNAL] ${symbol} | bbm (15m): ${bbmStr}`);
 
           const msg =
             `<b>🟢 Đóng lệnh ${coinName}</b>\n` +
-            `• bbd (15m): <b>${bbdStr}</b>\n` +
+            `• bbm (15m): <b>${bbmStr}</b>\n` +
             `<a href="${link}">🔗 Giao dịch OKX</a>`;
 
           const isSent = await sendTelegramMessage(msg);
