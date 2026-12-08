@@ -20,7 +20,7 @@ const MIN_VOL_24H = 3_000_000;             // Volume 24h > 3 triệu USDT
 const MIN_BBT_15M = 0.0;                   // bbt (15m - nến hiện tại) > 0%
 const MAX_BBT_15M = 1.0;                   // bbt (15m - nến hiện tại) < 1%
 const MIN_HTE_15M = 1.5;                   // Hte (15m) > 1.5%
-const MAX_DIFF_EMA20_15M = -2.0;           // diffema20 (15m) < -2%
+const MAX_DIFF_EMA20_15M = -1.0;           // diffema20 (15m) < -1%
 const MAX_DIFF_EMA40_1H = -5.0;            // diffema40 (1H) < -5%
 const MAX_EG_15M = 0.0;                    // eg (15m) < 0% + nến 15m vừa đóng đỏ (điều kiện đóng lệnh)
 
@@ -335,7 +335,7 @@ async function runScanner() {
       if (htePercent15M > MIN_HTE_15M) {
         counts.afterHte_15M++;
 
-        // Kiểm tra diffema20 (15m) < -2%
+        // Kiểm tra diffema20 (15m) < -1%
         const diffema20_15M = getDiffEmaFromSeries(ema20Series15M, EMA20_PERIOD);
         if (diffema20_15M !== null && diffema20_15M < MAX_DIFF_EMA20_15M) {
           counts.afterDiffEma20_15M++;
