@@ -22,7 +22,7 @@ const MAX_BBT_15M = 1.0;                   // bbt (15m - nến hiện tại) < 1
 const MIN_HTE_15M = 1.5;                   // Hte (15m) > 1.5%
 const MAX_DIFF_EMA20_15M = -1.0;           // diffema20 (15m) < -1%
 const MAX_DIFF_EMA40_1H = -5.0;            // diffema40 (1H) < -5%
-const MAX_EG_15M = 0.3;                    // eg (15m) < 0.3% + nến 15m vừa đóng đỏ (điều kiện đóng lệnh)
+const MAX_EG_15M = 0.0;                    // eg (15m) < 0% + nến 15m vừa đóng đỏ (điều kiện đóng lệnh)
 
 const EMA20_PERIOD = 20;                   // Chu kỳ EMA 20
 const EMA40_PERIOD = 40;                   // Chu kỳ EMA 40
@@ -399,7 +399,7 @@ async function runScanner() {
     }
 
     // ---------------------------------------------------------------------
-    // NHÁNH 2: NẾU eg (15m) < 0.3%, NẾN 15M VỪA ĐÓNG ĐỎ VÀ ĐANG TRONG COUNTDOWN -> BÁO ĐÓNG LỆNH
+    // NHÁNH 2: NẾU eg (15m) < 0%, NẾN 15M VỪA ĐÓNG ĐỎ VÀ ĐANG TRONG COUNTDOWN -> BÁO ĐÓNG LỆNH
     // ---------------------------------------------------------------------
     if (egPercent15M < MAX_EG_15M && isClosedCandle15MRed) {
       const latestLog = loadSentLog();
