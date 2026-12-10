@@ -1,4 +1,5 @@
 import axios from 'axios';
+import https from 'https';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -6,6 +7,9 @@ import { fileURLToPath } from 'url';
 const TELEGRAM_BOT_TOKEN = process.env.BOT_TOKEN;
 const TELEGRAM_CHAT_ID = process.env.CHAT_ID;
 const OKX_BASE_URL = 'https://www.okx.com';
+
+// Ép sử dụng IPv4 để tránh lỗi ENETUNREACH khi kết nối Telegram trên GitHub Actions
+const ipv4Agent = new https.Agent({ family: 4, keepAlive: true });
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -228,29 +232,42 @@ async function getCandles(symbol, bar = '15m', limit = 100) {
   }
 }
 
-async function sendTelegramMessage(message) {
+async function sendTelegramMessage(message, retries = 2) {
   if (!TELEGRAM_BOT_TOKEN || !TELEGRAM_CHAT_ID) {
     console.error('\n❌ [TELEGRAM ERROR] Thiếu cấu hình BOT_TOKEN hoặc CHAT_ID\n');
     return false;
   }
 
-  try {
-    const url = `https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`;
-    await axios.post(
-      url,
-      {
-        chat_id: TELEGRAM_CHAT_ID,
-        text: message,
-        parse_mode: 'HTML',
-        disable_web_page_preview: true
-      },
-      { timeout: 8000 }
-    );
-    return true;
-  } catch (err) {
-    console.error('Lỗi gửi Telegram:', err.response ? JSON.stringify(err.response.data) : err.message);
-    return false;
+  const url = `https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`;
+
+  for (let attempt = 1; attempt <= retries; attempt++) {
+    try {
+      await axios.post(
+        url,
+        {
+          chat_id: TELEGRAM_CHAT_ID,
+          text: message,
+          parse_mode: 'HTML',
+          disable_web_page_preview: true
+        },
+        {
+          timeout: 15000,
+          httpsAgent: ipv4Agent
+        }
+      );
+      return true;
+    } catch (err) {
+      console.error(
+        `Lỗi gửi Telegram (lần ${attempt}/${retries}):`,
+        err.response ? JSON.stringify(err.response.data) : err.message
+      );
+      if (attempt < retries) {
+        await sleep(1500);
+      }
+    }
   }
+
+  return false;
 }
 
 // =========================================================================
