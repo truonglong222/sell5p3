@@ -19,7 +19,6 @@ const CLOSE_COOLDOWN_TIME = 4 * 60 * 60 * 1000; // Nhánh Đóng lệnh: Countdo
 const MIN_VOL_24H = 3_000_000;             // Volume 24h > 3 triệu USDT
 const MIN_BBT_15M = 0.0;                   // bbt (15m - nến vừa đóng) > 0%
 const MAX_BBT_15M = 1.0;                   // bbt (15m - nến vừa đóng) < 1%
-const MIN_HTE_15M = 1.5;                   // Hte (15m - nến vừa đóng) > 1.5%
 const MAX_DIFF_EMA20_15M = -1.0;           // diffema20 (15m) < -1%
 const MAX_DIFF_EMA20_1H = -3.0;            // diffema20 (1H) < -3%
 const MAX_EG_15M = 0.3;                    // eg (15m - nến hiện tại) < 0.3% + nến 15m vừa đóng đỏ
@@ -267,7 +266,6 @@ async function runScanner() {
     totalSwaps,
     afterVol24h: targetCoins.length,
     afterBbt_15M: 0,
-    afterHte_15M: 0,
     afterDiffEma20_15M: 0,
     afterDiffEma20_1H: 0,
     afterShortCooldown: 0,
@@ -323,7 +321,7 @@ async function runScanner() {
 
     // bbt (15m) tính theo nến 15m vừa đóng
     const bbtPercent15M = ((highClosedCandle1_15M - bb15M.upper) / bb15M.upper) * 100;
-    // Hte (15m) tính theo nến 15m vừa đóng
+    // Hte (15m) tính theo nến 15m vừa đóng (chỉ dùng để hiển thị, không lọc)
     const htePercent15M = ((bb15M.upper - ema20ClosedCandle1_15M) / ema20ClosedCandle1_15M) * 100;
     // eg (15m) tính theo nến 15m hiện tại đang chạy
     const egPercent15M = ((currentLow15M - ema20ClosedCandle1_15M) / ema20ClosedCandle1_15M) * 100;
@@ -335,65 +333,61 @@ async function runScanner() {
     if (bbtPercent15M > MIN_BBT_15M && bbtPercent15M < MAX_BBT_15M) {
       counts.afterBbt_15M++;
 
-      if (htePercent15M > MIN_HTE_15M) {
-        counts.afterHte_15M++;
+      // Kiểm tra diffema20 (15m) < -1%
+      const diffema20_15M = getDiffEmaFromSeries(ema20Series15M, EMA20_PERIOD);
+      if (diffema20_15M !== null && diffema20_15M < MAX_DIFF_EMA20_15M) {
+        counts.afterDiffEma20_15M++;
 
-        // Kiểm tra diffema20 (15m) < -1%
-        const diffema20_15M = getDiffEmaFromSeries(ema20Series15M, EMA20_PERIOD);
-        if (diffema20_15M !== null && diffema20_15M < MAX_DIFF_EMA20_15M) {
-          counts.afterDiffEma20_15M++;
+        // Kiểm tra diffema20 (1H) < -3%
+        const candles1H = await getCandles(symbol, '1H', 100);
+        if (candles1H && candles1H.length >= EMA20_PERIOD * 2 + 5) {
+          const closed1HNewestFirst = candles1H.slice(1);
+          const closed1HChronological = [...closed1HNewestFirst].reverse();
 
-          // Kiểm tra diffema20 (1H) < -3%
-          const candles1H = await getCandles(symbol, '1H', 100);
-          if (candles1H && candles1H.length >= EMA20_PERIOD * 2 + 5) {
-            const closed1HNewestFirst = candles1H.slice(1);
-            const closed1HChronological = [...closed1HNewestFirst].reverse();
+          const diffema20_1H = getDiffEma(closed1HChronological, EMA20_PERIOD);
+          if (diffema20_1H !== null && diffema20_1H < MAX_DIFF_EMA20_1H) {
+            counts.afterDiffEma20_1H++;
 
-            const diffema20_1H = getDiffEma(closed1HChronological, EMA20_PERIOD);
-            if (diffema20_1H !== null && diffema20_1H < MAX_DIFF_EMA20_1H) {
-              counts.afterDiffEma20_1H++;
+            const shortSignalKey = `${symbol}_SHORT_BBT_EMA20`;
+            const closeTrackerKey = `${symbol}_CLOSE_TRACKER`;
+            const latestLog = loadSentLog();
+            const lastShortSent = latestLog[shortSignalKey] || 0;
 
-              const shortSignalKey = `${symbol}_SHORT_BBT_EMA20`;
-              const closeTrackerKey = `${symbol}_CLOSE_TRACKER`;
-              const latestLog = loadSentLog();
-              const lastShortSent = latestLog[shortSignalKey] || 0;
+            if (currentTime - lastShortSent >= SHORT_COOLDOWN_TIME) {
+              counts.afterShortCooldown++;
 
-              if (currentTime - lastShortSent >= SHORT_COOLDOWN_TIME) {
-                counts.afterShortCooldown++;
+              // Tính thêm ATR% (15m) khi coin thỏa mãn tất cả điều kiện
+              const atrPercent15M = calculateLatestATRPercent(closed15MChronological, ATR_PERIOD);
 
-                // Tính thêm ATR% (15m) khi coin thỏa mãn tất cả điều kiện
-                const atrPercent15M = calculateLatestATRPercent(closed15MChronological, ATR_PERIOD);
+              // Lưu mốc cooldown nhánh SHORT (4H) và kích hoạt countdown nhánh Đóng lệnh (4H)
+              latestLog[shortSignalKey] = currentTime;
+              latestLog[closeTrackerKey] = currentTime;
+              saveSentLog(latestLog);
 
-                // Lưu mốc cooldown nhánh SHORT (4H) và kích hoạt countdown nhánh Đóng lệnh (4H)
-                latestLog[shortSignalKey] = currentTime;
-                latestLog[closeTrackerKey] = currentTime;
-                saveSentLog(latestLog);
+              const volStr = `${(coin.volUsdt / 1_000_000).toFixed(2)}M`;
+              const bbt15MStr = `${bbtPercent15M >= 0 ? '+' : ''}${bbtPercent15M.toFixed(2)}%`;
+              const hte15MStr = `${htePercent15M >= 0 ? '+' : ''}${htePercent15M.toFixed(2)}%`;
+              const diff20_15MStr = `${diffema20_15M >= 0 ? '+' : ''}${diffema20_15M.toFixed(2)}%`;
+              const diff20_1HStr = `${diffema20_1H >= 0 ? '+' : ''}${diffema20_1H.toFixed(2)}%`;
+              const atr15MStr = atrPercent15M !== null ? `${atrPercent15M.toFixed(2)}%` : 'N/A';
 
-                const volStr = `${(coin.volUsdt / 1_000_000).toFixed(2)}M`;
-                const bbt15MStr = `${bbtPercent15M >= 0 ? '+' : ''}${bbtPercent15M.toFixed(2)}%`;
-                const hte15MStr = `${htePercent15M >= 0 ? '+' : ''}${htePercent15M.toFixed(2)}%`;
-                const diff20_15MStr = `${diffema20_15M >= 0 ? '+' : ''}${diffema20_15M.toFixed(2)}%`;
-                const diff20_1HStr = `${diffema20_1H >= 0 ? '+' : ''}${diffema20_1H.toFixed(2)}%`;
-                const atr15MStr = atrPercent15M !== null ? `${atrPercent15M.toFixed(2)}%` : 'N/A';
+              console.log(
+                `[SHORT SIGNAL] ${symbol} | Vol24h: ${volStr} | bbt (15m): ${bbt15MStr} | Hte (15m): ${hte15MStr} | diffema20 (15m): ${diff20_15MStr} | diffema20 (1H): ${diff20_1HStr} | ATR (15m): ${atr15MStr}`
+              );
 
-                console.log(
-                  `[SHORT SIGNAL] ${symbol} | Vol24h: ${volStr} | bbt (15m): ${bbt15MStr} | Hte (15m): ${hte15MStr} | diffema20 (15m): ${diff20_15MStr} | diffema20 (1H): ${diff20_1HStr} | ATR (15m): ${atr15MStr}`
-                );
+              const msg =
+                `<b>🔴 SHORT ${coinName}</b>\n` +
+                `• Vol 24h: <b>${volStr} USDT</b>\n` +
+                `• bbt (15m): <b>${bbt15MStr}</b>\n` +
+                `• Hte (15m): <b>${hte15MStr}</b>\n` +
+                `• diffema20 (15m): <b>${diff20_15MStr}</b>\n` +
+                `• diffema20 (1H): <b>${diff20_1HStr}</b>\n` +
+                `• ATR (15m): <b>${atr15MStr}</b>\n` +
+                `<a href="${link}">🔗 Giao dịch OKX</a>`;
 
-                const msg =
-                  `<b>🔴 SHORT ${coinName}</b>\n` +
-                  `• Vol 24h: <b>${volStr} USDT</b>\n` +
-                  `• bbt (15m): <b>${bbt15MStr}</b>\n` +
-                  `• Hte (15m): <b>${hte15MStr}</b>\n` +
-                  `• diffema20 (15m): <b>${diff20_15MStr}</b>\n` +
-                  `• diffema20 (1H): <b>${diff20_1HStr}</b>\n` +
-                  `• ATR (15m): <b>${atr15MStr}</b>\n` +
-                  `<a href="${link}">🔗 Giao dịch OKX</a>`;
-
-                const isSent = await sendTelegramMessage(msg);
-                if (isSent) {
-                  counts.shortTelegramSent++;
-                }
+              const isSent = await sendTelegramMessage(msg);
+              if (isSent) {
+                counts.shortTelegramSent++;
               }
             }
           }
@@ -443,12 +437,11 @@ async function runScanner() {
   console.log(`1. Tổng cặp USDT-SWAP: ${counts.totalSwaps}`);
   console.log(`2. Sau lọc Vol 24h > ${MIN_VOL_24H / 1_000_000}M: ${counts.afterVol24h}`);
   console.log(`3. Sau lọc ${MIN_BBT_15M}% < bbt (15m vừa đóng) < ${MAX_BBT_15M}%: ${counts.afterBbt_15M}`);
-  console.log(`4. Sau lọc Hte (15m) > ${MIN_HTE_15M}%: ${counts.afterHte_15M}`);
-  console.log(`5. Sau lọc diffema20 (15m) < ${MAX_DIFF_EMA20_15M}%: ${counts.afterDiffEma20_15M}`);
-  console.log(`6. Sau lọc diffema20 (1H) < ${MAX_DIFF_EMA20_1H}%: ${counts.afterDiffEma20_1H}`);
-  console.log(`7. Sau lọc Cooldown SHORT (4H): ${counts.afterShortCooldown}`);
-  console.log(`8. Đã gửi Telegram SHORT: ${counts.shortTelegramSent}`);
-  console.log(`9. Đã gửi Telegram Đóng lệnh: ${counts.closeTelegramSent}`);
+  console.log(`4. Sau lọc diffema20 (15m) < ${MAX_DIFF_EMA20_15M}%: ${counts.afterDiffEma20_15M}`);
+  console.log(`5. Sau lọc diffema20 (1H) < ${MAX_DIFF_EMA20_1H}%: ${counts.afterDiffEma20_1H}`);
+  console.log(`6. Sau lọc Cooldown SHORT (4H): ${counts.afterShortCooldown}`);
+  console.log(`7. Đã gửi Telegram SHORT: ${counts.shortTelegramSent}`);
+  console.log(`8. Đã gửi Telegram Đóng lệnh: ${counts.closeTelegramSent}`);
   console.log('-------------------------\n');
 }
 
