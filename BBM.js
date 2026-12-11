@@ -20,7 +20,7 @@ const COUNTDOWN_8H = 8 * 60 * 60 * 1000;
 
 // Cấu hình các ngưỡng điều kiện
 const MIN_VOL_24H = 3_000_000;             // Volume 24h > 3 triệu USDT
-const MIN_BD15_PERCENT = 1.5;              // bd15 (15m hiện tại) > 1.5%
+const MIN_BD15_PERCENT = 1.0;              // bd15 (15m hiện tại) > 1%
 const MIN_DIFF_EMA20_15M = -2.0;           // diffema20 (10 nến 15m gần nhất) > -2%
 const EMA20_LOOKBACK_15M = 10;             // 10 nến 15m gần nhất
 
@@ -287,7 +287,7 @@ async function runScanner() {
       shortTrackerTime > 0 && currentTime - shortTrackerTime < COUNTDOWN_8H;
 
     // ---------------------------------------------------------------------
-    // BƯỚC 1: KIỂM TRA BỘ LỌC NẾN 15M (Vol > 3M, bd15 > 1.5%, diffema20 > -2%)
+    // BƯỚC 1: KIỂM TRA BỘ LỌC NẾN 15M (Vol > 3M, bd15 > 1%, diffema20 > -2%)
     // ---------------------------------------------------------------------
     let passed15MFilter = false;
     let bd15Percent = 0;
