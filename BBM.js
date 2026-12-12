@@ -273,13 +273,9 @@ async function runScanner() {
     }
 
     // Tính các chỉ số % chênh lệch so với Bollinger Bands nến 15m hiện tại:
-    // obt = chênh lệch % giá mở nến 15m hiện tại với BB trên
     const obt = ((currentOpen15M - bb15M.upper) / bb15M.upper) * 100;
-    // obd = chênh lệch % giá mở nến 15m hiện tại với BB dưới
     const obd = ((currentOpen15M - bb15M.lower) / bb15M.lower) * 100;
-    // hbt = chênh lệch % giá hiện tại của nến 15m hiện tại với BB trên
     const hbt = ((currentClose15M - bb15M.upper) / bb15M.upper) * 100;
-    // hbd = chênh lệch % giá hiện tại của nến 15m hiện tại với BB dưới
     const hbd = ((currentClose15M - bb15M.lower) / bb15M.lower) * 100;
 
     // =====================================================================
@@ -305,7 +301,7 @@ async function runScanner() {
         const msg =
           `<b>🔴 SHORT ${coinName}</b>\n` +
           `• Vol 24h: <b>${volStr} USDT</b>\n` +
-          `• obt (15m): <b>${obtStr}</b> (> 1.5%)\n` +
+          `• obt (15m): <b>${obtStr}</b> (&gt; 1.5%)\n` +
           `• hbt (15m): <b>${hbtStr}</b>\n` +
           `• BB Upper (15m): <b>${bb15M.upper}</b>\n` +
           `<a href="${link}">🔗 Giao dịch OKX</a>`;
@@ -338,7 +334,7 @@ async function runScanner() {
         const msg =
           `<b>🟢 LONG ${coinName}</b>\n` +
           `• Vol 24h: <b>${volStr} USDT</b>\n` +
-          `• obd (15m): <b>${obdStr}</b> (< -1.5%)\n` +
+          `• obd (15m): <b>${obdStr}</b> (&lt; -1.5%)\n` +
           `• hbd (15m): <b>${hbdStr}</b>\n` +
           `• BB Lower (15m): <b>${bb15M.lower}</b>\n` +
           `<a href="${link}">🔗 Giao dịch OKX</a>`;
@@ -366,7 +362,7 @@ async function runScanner() {
 
         const msg =
           `<b>🟡 ĐÓNG LỆNH SHORT ${coinName}</b>\n` +
-          `• hbt (15m): <b>${hbtStr}</b> (< 0.5%)\n` +
+          `• hbt (15m): <b>${hbtStr}</b> (&lt; 0.5%)\n` +
           `• BB Upper (15m): <b>${bb15M.upper}</b>\n` +
           `<a href="${link}">🔗 Giao dịch OKX</a>`;
 
@@ -393,7 +389,7 @@ async function runScanner() {
 
         const msg =
           `<b>🟡 ĐÓNG LỆNH LONG ${coinName}</b>\n` +
-          `• hbd (15m): <b>${hbdStr}</b> (> -0.5%)\n` +
+          `• hbd (15m): <b>${hbdStr}</b> (&gt; -0.5%)\n` +
           `• BB Lower (15m): <b>${bb15M.lower}</b>\n` +
           `<a href="${link}">🔗 Giao dịch OKX</a>`;
 
