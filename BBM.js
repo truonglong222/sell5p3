@@ -15,13 +15,13 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DB_FILE = path.join(__dirname, 'sent_ema.json');
 
-// Cấu hình thời gian Countdown 8H
-const COUNTDOWN_8H = 8 * 60 * 60 * 1000;
+// Cấu hình thời gian Countdown 1H
+const COUNTDOWN_1H = 1 * 60 * 60 * 1000;
 
 // Cấu hình các ngưỡng điều kiện
 const MIN_VOL_24H = 3_000_000;      // Volume 24h > 3 triệu USDT
-const SHORT_OPEN_OBT_MIN = 1.5;     // obt > 1.5% -> Mở SHORT
-const LONG_OPEN_OBD_MAX = -1.5;     // obd < -1.5% -> Mở LONG
+const SHORT_OPEN_OBT_MIN = 2.0;     // obt > 2% -> Mở SHORT
+const LONG_OPEN_OBD_MAX = -2.0;     // obd < -2% -> Mở LONG
 const SHORT_CLOSE_HBT_MAX = 0.5;    // hbt < 0.5% -> Đóng SHORT
 const LONG_CLOSE_HBD_MIN = -0.5;    // hbd > -0.5% -> Đóng LONG
 
@@ -38,7 +38,7 @@ function escapeHtml(str) {
     .replace(/>/g, '&gt;');
 }
 
-// Dọn dẹp log hết hạn sau 8H cho cả 2 nhánh SHORT & LONG
+// Dọn dẹp log hết hạn sau 1H cho cả 2 nhánh SHORT & LONG
 function cleanExpiredLogs(logData) {
   const now = Date.now();
   const cleanedLog = {};
@@ -54,7 +54,7 @@ function cleanExpiredLogs(logData) {
 
   for (const [key, timestamp] of Object.entries(logData)) {
     if (validSuffixes.some((suffix) => key.endsWith(suffix))) {
-      if (now - timestamp < COUNTDOWN_8H) {
+      if (now - timestamp < COUNTDOWN_1H) {
         cleanedLog[key] = timestamp;
       }
     }
@@ -193,10 +193,10 @@ async function sendTelegramMessage(message, retries = 2) {
 }
 
 // =========================================================================
-// HÀM QUÉT TỔNG HỢP NẾN 15M: MỞ & ĐÓNG LỆNH SHORT / LONG (COUNTDOWN 8H)
+// HÀM QUÉT TỔNG HỢP NẾN 15M: MỞ & ĐÓNG LỆNH SHORT / LONG (COUNTDOWN 1H)
 // =========================================================================
 async function runScanner() {
-  console.log('=== BẮT ĐẦU QUÉT TÍN HIỆU SHORT & LONG NẾN 15M (COUNTDOWN 8H) ===\n');
+  console.log('=== BẮT ĐẦU QUÉT TÍN HIỆU SHORT & LONG NẾN 15M (COUNTDOWN 1H) ===\n');
 
   const currentTime = Date.now();
   const { totalSwaps, targetCoins } = await getFilteredMarkets();
@@ -236,9 +236,9 @@ async function runScanner() {
     const longTrackerTime = latestLog[`${symbol}_LONG_TRACKER`] || 0;
 
     const isTrackingShort =
-      shortTrackerTime > 0 && currentTime - shortTrackerTime < COUNTDOWN_8H;
+      shortTrackerTime > 0 && currentTime - shortTrackerTime < COUNTDOWN_1H;
     const isTrackingLong =
-      longTrackerTime > 0 && currentTime - longTrackerTime < COUNTDOWN_8H;
+      longTrackerTime > 0 && currentTime - longTrackerTime < COUNTDOWN_1H;
     const passesVol = coin.volUsdt > MIN_VOL_24H;
 
     // Nếu không đạt điều kiện Vol 24h và cũng không nằm trong countdown nào -> Bỏ qua
@@ -279,7 +279,7 @@ async function runScanner() {
     const hbd = ((currentClose15M - bb15M.lower) / bb15M.lower) * 100;
 
     // =====================================================================
-    // 1. NHÁNH MỞ LỆNH SHORT: Vol 24h đạt chuẩn & obt > 1.5%
+    // 1. NHÁNH MỞ LỆNH SHORT: Vol 24h đạt chuẩn & obt > 2%
     // =====================================================================
     if (passesVol && obt > SHORT_OPEN_OBT_MIN) {
       const shortSignalKey = `${symbol}_SHORT_SIGNAL`;
@@ -287,7 +287,7 @@ async function runScanner() {
       const currentLog = loadSentLog();
       const lastShortSent = currentLog[shortSignalKey] || 0;
 
-      if (currentTime - lastShortSent >= COUNTDOWN_8H) {
+      if (currentTime - lastShortSent >= COUNTDOWN_1H) {
         currentLog[shortSignalKey] = currentTime;
         currentLog[shortTrackerKey] = currentTime;
         saveSentLog(currentLog);
@@ -301,7 +301,7 @@ async function runScanner() {
         const msg =
           `<b>🔴 SHORT ${coinName}</b>\n` +
           `• Vol 24h: <b>${volStr} USDT</b>\n` +
-          `• obt (15m): <b>${obtStr}</b> (&gt; 1.5%)\n` +
+          `• obt (15m): <b>${obtStr}</b> (&gt; 2%)\n` +
           `• hbt (15m): <b>${hbtStr}</b>\n` +
           `• BB Upper (15m): <b>${bb15M.upper}</b>\n` +
           `<a href="${link}">🔗 Giao dịch OKX</a>`;
@@ -312,7 +312,7 @@ async function runScanner() {
     }
 
     // =====================================================================
-    // 2. NHÁNH MỞ LỆNH LONG: Vol 24h đạt chuẩn & obd < -1.5%
+    // 2. NHÁNH MỞ LỆNH LONG: Vol 24h đạt chuẩn & obd < -2%
     // =====================================================================
     if (passesVol && obd < LONG_OPEN_OBD_MAX) {
       const longSignalKey = `${symbol}_LONG_SIGNAL`;
@@ -320,7 +320,7 @@ async function runScanner() {
       const currentLog = loadSentLog();
       const lastLongSent = currentLog[longSignalKey] || 0;
 
-      if (currentTime - lastLongSent >= COUNTDOWN_8H) {
+      if (currentTime - lastLongSent >= COUNTDOWN_1H) {
         currentLog[longSignalKey] = currentTime;
         currentLog[longTrackerKey] = currentTime;
         saveSentLog(currentLog);
@@ -334,7 +334,7 @@ async function runScanner() {
         const msg =
           `<b>🟢 LONG ${coinName}</b>\n` +
           `• Vol 24h: <b>${volStr} USDT</b>\n` +
-          `• obd (15m): <b>${obdStr}</b> (&lt; -1.5%)\n` +
+          `• obd (15m): <b>${obdStr}</b> (&lt; -2%)\n` +
           `• hbd (15m): <b>${hbdStr}</b>\n` +
           `• BB Lower (15m): <b>${bb15M.lower}</b>\n` +
           `<a href="${link}">🔗 Giao dịch OKX</a>`;
@@ -353,7 +353,7 @@ async function runScanner() {
       const closeAlertKey = `${symbol}_SHORT_CLOSE_ALERT`;
       const lastCloseAlert = currentLog[closeAlertKey] || 0;
 
-      if (trackerTime > 0 && currentTime - trackerTime < COUNTDOWN_8H && lastCloseAlert < trackerTime) {
+      if (trackerTime > 0 && currentTime - trackerTime < COUNTDOWN_1H && lastCloseAlert < trackerTime) {
         currentLog[closeAlertKey] = currentTime;
         saveSentLog(currentLog);
 
@@ -380,7 +380,7 @@ async function runScanner() {
       const closeAlertKey = `${symbol}_LONG_CLOSE_ALERT`;
       const lastCloseAlert = currentLog[closeAlertKey] || 0;
 
-      if (trackerTime > 0 && currentTime - trackerTime < COUNTDOWN_8H && lastCloseAlert < trackerTime) {
+      if (trackerTime > 0 && currentTime - trackerTime < COUNTDOWN_1H && lastCloseAlert < trackerTime) {
         currentLog[closeAlertKey] = currentTime;
         saveSentLog(currentLog);
 
@@ -401,7 +401,7 @@ async function runScanner() {
     await sleep(40);
   }
 
-  console.log('\n--- THỐNG KÊ TỔNG HỢP (COUNTDOWN 8H) ---');
+  console.log('\n--- THỐNG KÊ TỔNG HỢP (COUNTDOWN 1H) ---');
   console.log(`1. Tổng cặp USDT-SWAP: ${counts.totalSwaps}`);
   console.log(`2. Sau lọc Vol 24h > ${MIN_VOL_24H / 1_000_000}M: ${counts.afterVol24h}`);
   console.log(`3. Đã báo mở SHORT (obt > ${SHORT_OPEN_OBT_MIN}%): ${counts.shortOpened}`);
