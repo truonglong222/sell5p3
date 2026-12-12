@@ -15,23 +15,25 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DB_FILE = path.join(__dirname, 'sent_ema.json');
 
-// Cấu hình thời gian Cooldown / Countdown 8H cho tất cả các nhánh
-const COUNTDOWN_8H = 8 * 60 * 60 * 1000;
+// Cấu hình thời gian Countdown 12H
+const COUNTDOWN_12H = 12 * 60 * 60 * 1000;
 
-// Cấu hình các ngưỡng điều kiện chung
-const MIN_VOL_24H = 3_000_000;             // Volume 24h > 3 triệu USDT
+// Cấu hình lọc Volume 24h
+const MIN_VOL_24H = 3_000_000; // Volume 24h > 3 triệu USDT
 
-// Ngưỡng nhánh LONG (15m vừa đóng)
-const MIN_BD2_LONG = 3.0;                  // bd2 > 3%
-const MIN_BBT_15M_LONG = 0.0;              // bbt > 0%
-const MAX_EGT_15M_LONG = 0.5;              // egt < 0.5%
-const MIN_BBT_1H_CLOSE_LONG = 0.0;         // bbt (1H hiện tại) > 0% -> Đóng Long
+// Ngưỡng nhánh MỞ LỆNH (nến 5m vừa đóng)
+const MIN_BD1_SHORT = 3.0;           // bd1 nến 5m > 3% -> Ứng viên SHORT
+const MAX_DIFF_EMA20_10_SHORT = -3.0; // diffema20 của 10 nến 5m < -3% -> Báo SHORT
 
-// Ngưỡng nhánh SHORT (15m vừa đóng)
-const MAX_BD2_SHORT = -3.0;                // bd2 < -3%
-const MAX_BBD_15M_SHORT = 0.0;             // bbd < 0%
-const MIN_EGC_15M_SHORT = -0.5;            // egc > -0.5%
-const MAX_TBT_1H_CLOSE_SHORT = 0.0;        // tbt (1H hiện tại) < 0% -> Đóng Short
+const MAX_BD1_LONG = -3.0;           // bd1 nến 5m < -3% -> Ứng viên LONG
+const MIN_DIFF_EMA20_10_LONG = 3.0;  // diffema20 của 10 nến 5m > 3% -> Báo LONG
+
+// Ngưỡng nhánh ĐÓNG LỆNH (nến 5m vừa đóng, đang trong countdown 12h)
+const MAX_BBD_CLOSE_SHORT = 0.5;          // bbd nến 5m < 0.5%
+const MIN_DIFF_EMA20_5_CLOSE_SHORT = -1.0; // diffema20 của 5 nến 5m > -1%
+
+const MIN_BBT_CLOSE_LONG = -0.5;          // bbt nến 5m > -0.5%
+const MAX_DIFF_EMA20_5_CLOSE_LONG = 1.0;  // diffema20 của 5 nến 5m < 1%
 
 // Thông số chỉ báo kỹ thuật
 const EMA20_PERIOD = 20;
@@ -47,7 +49,7 @@ function escapeHtml(str) {
     .replace(/>/g, '&gt;');
 }
 
-// Dọn dẹp log hết hạn sau 8H cho tất cả key
+// Dọn dẹp log hết hạn sau 12H
 function cleanExpiredLogs(logData) {
   const now = Date.now();
   const cleanedLog = {};
@@ -63,7 +65,7 @@ function cleanExpiredLogs(logData) {
 
   for (const [key, timestamp] of Object.entries(logData)) {
     if (validSuffixes.some((suffix) => key.endsWith(suffix))) {
-      if (now - timestamp < COUNTDOWN_8H) {
+      if (now - timestamp < COUNTDOWN_12H) {
         cleanedLog[key] = timestamp;
       }
     }
@@ -119,7 +121,20 @@ function calculateEMAArray(closes, period) {
   return emaArray;
 }
 
-// Tính các dải Bollinger Bands (Upper, Middle, Lower) tại nến vừa đóng (thứ tự cũ -> mới)
+// Tính % thay đổi EMA20 qua N nến gần nhất
+function calculateDiffEMA20(emaSeries, lookbackCandles) {
+  const lastIdx = emaSeries.length - 1;
+  const prevIdx = lastIdx - lookbackCandles;
+  if (prevIdx < 0) return null;
+
+  const currentEma = emaSeries[lastIdx];
+  const prevEma = emaSeries[prevIdx];
+  if (!currentEma || !prevEma || prevEma <= 0) return null;
+
+  return ((currentEma - prevEma) / prevEma) * 100;
+}
+
+// Tính Bollinger Bands tại nến vừa đóng (thứ tự cũ -> mới)
 function calculateLatestBB(closedCandlesChronological, period = 20, multiplier = 2) {
   if (closedCandlesChronological.length < period) return null;
 
@@ -139,7 +154,7 @@ function calculateLatestBB(closedCandlesChronological, period = 20, multiplier =
   };
 }
 
-// Lấy danh sách USDT-SWAP và chỉ lọc Volume 24h > 3M USDT
+// Lấy danh sách USDT-SWAP và lọc Volume 24h > 3M USDT
 async function getFilteredMarkets() {
   let totalSwaps = 0;
   const targetCoins = [];
@@ -171,7 +186,7 @@ async function getFilteredMarkets() {
   }
 }
 
-async function getCandles(symbol, bar = '15m', limit = 100) {
+async function getCandles(symbol, bar = '5m', limit = 100) {
   try {
     const url = `${OKX_BASE_URL}/api/v5/market/candles?instId=${symbol}&bar=${bar}&limit=${limit}`;
     const res = await axios.get(url, { timeout: 10000 });
@@ -223,10 +238,10 @@ async function sendTelegramMessage(message, retries = 2) {
 }
 
 // =========================================================================
-// HÀM QUÉT TỔNG HỢP: LỌC BD2 (15M) -> CHIA NHÁNH LONG & SHORT -> TRACKING 1H
+// HÀM QUÉT TỔNG HỢP KHUNG 5M (COUNTDOWN 12H)
 // =========================================================================
 async function runScanner() {
-  console.log('=== BẮT ĐẦU QUÉT TÍN HIỆU LONG / SHORT & ĐÓNG LỆNH (COUNTDOWN 8H) ===\n');
+  console.log('=== BẮT ĐẦU QUÉT TÍN HIỆU 5M LONG / SHORT & ĐÓNG LỆNH (COUNTDOWN 12H) ===\n');
 
   const currentTime = Date.now();
   const { totalSwaps, targetCoins } = await getFilteredMarkets();
@@ -235,15 +250,15 @@ async function runScanner() {
   const counts = {
     totalSwaps,
     afterVol24h: targetCoins.length,
-    afterBd2Long: 0,
-    afterBd2Short: 0,
-    longOpened: 0,
-    longClosed: 0,
+    afterBd1Short: 0,
+    afterBd1Long: 0,
     shortOpened: 0,
-    shortClosed: 0
+    shortClosed: 0,
+    longOpened: 0,
+    longClosed: 0
   };
 
-  // Tạo tập hợp tất cả coin cần kiểm tra (coin đạt Vol > 3M + coin đang trong countdown đóng lệnh)
+  // Gom toàn bộ coin đạt Vol > 3M + coin đang trong countdown 12h
   const symbolMap = new Map();
   for (const coin of targetCoins) {
     symbolMap.set(coin.instId, coin);
@@ -268,208 +283,159 @@ async function runScanner() {
     const shortTrackerTime = latestLog[`${symbol}_SHORT_TRACKER`] || 0;
 
     const isTrackingLong =
-      longTrackerTime > 0 && currentTime - longTrackerTime < COUNTDOWN_8H;
+      longTrackerTime > 0 && currentTime - longTrackerTime < COUNTDOWN_12H;
     const isTrackingShort =
-      shortTrackerTime > 0 && currentTime - shortTrackerTime < COUNTDOWN_8H;
+      shortTrackerTime > 0 && currentTime - shortTrackerTime < COUNTDOWN_12H;
 
-    // ---------------------------------------------------------------------
-    // BƯỚC 1: KIỂM TRA BỘ LỌC NẾN 15M VỪA ĐÓNG (bd2 > 3% hoặc bd2 < -3%)
-    // ---------------------------------------------------------------------
+    // Lấy dữ liệu nến 5m (100 nến để EMA20 hội tụ chính xác)
+    const candles5M = await getCandles(symbol, '5m', 100);
+    if (!candles5M || candles5M.length < Math.max(BB_PERIOD, EMA20_PERIOD) + 15) {
+      await sleep(40);
+      continue;
+    }
+
+    // candles5M[0] là nến đang chạy; candles5M[1] là nến 5m vừa đóng gần nhất
+    const lastClosed1 = candles5M[1];
+    const open1 = parseFloat(lastClosed1[1]);
+    const high1 = parseFloat(lastClosed1[2]);
+    const low1 = parseFloat(lastClosed1[3]);
+    const close1 = parseFloat(lastClosed1[4]);
+
+    if (open1 <= 0 || high1 <= 0 || low1 <= 0 || close1 <= 0) {
+      await sleep(40);
+      continue;
+    }
+
+    // Chuỗi nến đã đóng theo thứ tự cũ -> mới
+    const closed5MNewestFirst = candles5M.slice(1);
+    const closed5MChronological = [...closed5MNewestFirst].reverse();
+    const closes5MChronological = closed5MChronological.map((c) => parseFloat(c[4]));
+
+    // Tính EMA20 và diffema20 cho 10 nến & 5 nến
+    const ema20Series5M = calculateEMAArray(closes5MChronological, EMA20_PERIOD);
+    const diffEma20_10 = calculateDiffEMA20(ema20Series5M, 10);
+    const diffEma20_5 = calculateDiffEMA20(ema20Series5M, 5);
+
+    // Tính Bollinger Bands tại nến 5m vừa đóng
+    const bb5M = calculateLatestBB(closed5MChronological, BB_PERIOD, BB_STD_DEV);
+
+    if (diffEma20_10 === null || diffEma20_5 === null || !bb5M || bb5M.upper <= 0 || bb5M.lower <= 0) {
+      await sleep(40);
+      continue;
+    }
+
+    // =====================================================================
+    // PHẦN 1: KIỂM TRA MỞ LỆNH MỚI (CHỈ XÉT COIN ĐẠT VOLUME > 3M)
+    // =====================================================================
     if (coin.volUsdt > MIN_VOL_24H) {
-      const candles15M = await getCandles(symbol, '15m', 100);
-      if (candles15M && candles15M.length >= Math.max(BB_PERIOD, EMA20_PERIOD) + 5) {
-        // candles15M[0] là nến đang chạy; candles15M[1] và [2] là 2 nến 15m vừa đóng gần nhất
-        const lastClosed1 = candles15M[1];
-        const lastClosed2 = candles15M[2];
+      // bd1 = biến động của 1 nến 5m vừa đóng (%)
+      const bd1Percent = ((close1 - open1) / open1) * 100;
 
-        const open2 = parseFloat(lastClosed2[1]);
-        const high1 = parseFloat(lastClosed1[2]);
-        const low1 = parseFloat(lastClosed1[3]);
-        const close1 = parseFloat(lastClosed1[4]);
+      const isShortCandidate = bd1Percent > MIN_BD1_SHORT;
+      const isLongCandidate = bd1Percent < MAX_BD1_LONG;
 
-        if (open2 > 0 && close1 > 0 && high1 > 0 && low1 > 0) {
-          // bd2 = biến động 2 nến 15m gần nhất vừa đóng (%)
-          const bd2Percent = ((close1 - open2) / open2) * 100;
+      if (isShortCandidate) counts.afterBd1Short++;
+      if (isLongCandidate) counts.afterBd1Long++;
 
-          const isLongCandidate = bd2Percent > MIN_BD2_LONG;
-          const isShortCandidate = bd2Percent < MAX_BD2_SHORT;
+      // 1. MỞ LỆNH SHORT: bd1 > 3% và diffema20 (10 nến 5m) < -3%
+      if (isShortCandidate && diffEma20_10 < MAX_DIFF_EMA20_10_SHORT) {
+        const shortSignalKey = `${symbol}_SHORT_SIGNAL`;
+        const shortTrackerKey = `${symbol}_SHORT_TRACKER`;
+        const currentLog = loadSentLog();
+        const lastShortSent = currentLog[shortSignalKey] || 0;
 
-          if (isLongCandidate) counts.afterBd2Long++;
-          if (isShortCandidate) counts.afterBd2Short++;
+        if (currentTime - lastShortSent >= COUNTDOWN_12H) {
+          currentLog[shortSignalKey] = currentTime;
+          currentLog[shortTrackerKey] = currentTime;
+          saveSentLog(currentLog);
 
-          if (isLongCandidate || isShortCandidate) {
-            const closed15MNewestFirst = candles15M.slice(1);
-            const closed15MChronological = [...closed15MNewestFirst].reverse();
+          const volStr = `${(coin.volUsdt / 1_000_000).toFixed(2)}M`;
+          const bd1Str = `+${bd1Percent.toFixed(2)}%`;
+          const diff10Str = `${diffEma20_10.toFixed(2)}%`;
 
-            const closes15MChronological = closed15MChronological.map((c) => parseFloat(c[4]));
-            const ema20Series15M = calculateEMAArray(closes15MChronological, EMA20_PERIOD);
-            const ema20LastClosed15M = ema20Series15M[ema20Series15M.length - 1];
+          console.log(
+            `[SHORT SIGNAL] ${symbol} | Vol24h: ${volStr} | bd1(5m): ${bd1Str} | diffema20(10): ${diff10Str}`
+          );
 
-            const bb15M = calculateLatestBB(closed15MChronological, BB_PERIOD, BB_STD_DEV);
+          const msg =
+            `<b>🔴 SHORT ${coinName}</b>\n` +
+            `• Vol 24h: <b>${volStr} USDT</b>\n` +
+            `• bd1 (nến 5m): <b>${bd1Str}</b> (> 3%)\n` +
+            `• diffema20 (10 nến 5m): <b>${diff10Str}</b> (&lt; -3%)\n` +
+            `• Countdown: <b>12h</b>\n` +
+            `<a href="${link}">🔗 Giao dịch OKX</a>`;
 
-            if (bb15M && bb15M.upper > 0 && bb15M.lower > 0 && ema20LastClosed15M > 0) {
-              // Các chỉ số trên nến 15m vừa đóng
-              const bbtPercent15M = ((high1 - bb15M.upper) / bb15M.upper) * 100;
-              const bbdPercent15M = ((low1 - bb15M.lower) / bb15M.lower) * 100;
-              const egtPercent15M = ((low1 - ema20LastClosed15M) / ema20LastClosed15M) * 100;
-              const egcPercent15M = ((high1 - ema20LastClosed15M) / ema20LastClosed15M) * 100;
+          const sent = await sendTelegramMessage(msg);
+          if (sent) counts.shortOpened++;
+        }
+      }
 
-              // ===============================================================
-              // MỞ LỆNH LONG: bd2 > 3%, bbt > 0%, egt < 0.5%
-              // ===============================================================
-              if (
-                isLongCandidate &&
-                bbtPercent15M > MIN_BBT_15M_LONG &&
-                egtPercent15M < MAX_EGT_15M_LONG
-              ) {
-                const longSignalKey = `${symbol}_LONG_SIGNAL`;
-                const longTrackerKey = `${symbol}_LONG_TRACKER`;
-                const currentLog = loadSentLog();
-                const lastLongSent = currentLog[longSignalKey] || 0;
+      // 2. MỞ LỆNH LONG: bd1 < -3% và diffema20 (10 nến 5m) > 3%
+      if (isLongCandidate && diffEma20_10 > MIN_DIFF_EMA20_10_LONG) {
+        const longSignalKey = `${symbol}_LONG_SIGNAL`;
+        const longTrackerKey = `${symbol}_LONG_TRACKER`;
+        const currentLog = loadSentLog();
+        const lastLongSent = currentLog[longSignalKey] || 0;
 
-                if (currentTime - lastLongSent >= COUNTDOWN_8H) {
-                  currentLog[longSignalKey] = currentTime;
-                  currentLog[longTrackerKey] = currentTime;
-                  saveSentLog(currentLog);
+        if (currentTime - lastLongSent >= COUNTDOWN_12H) {
+          currentLog[longSignalKey] = currentTime;
+          currentLog[longTrackerKey] = currentTime;
+          saveSentLog(currentLog);
 
-                  const volStr = `${(coin.volUsdt / 1_000_000).toFixed(2)}M`;
-                  const bd2Str = `+${bd2Percent.toFixed(2)}%`;
-                  const bbt15Str = `+${bbtPercent15M.toFixed(2)}%`;
-                  const egt15Str = `${egtPercent15M >= 0 ? '+' : ''}${egtPercent15M.toFixed(2)}%`;
+          const volStr = `${(coin.volUsdt / 1_000_000).toFixed(2)}M`;
+          const bd1Str = `${bd1Percent.toFixed(2)}%`;
+          const diff10Str = `+${diffEma20_10.toFixed(2)}%`;
 
-                  console.log(
-                    `[LONG SIGNAL] ${symbol} | Vol24h: ${volStr} | bd2: ${bd2Str} | bbt(15m): ${bbt15Str} | egt(15m): ${egt15Str}`
-                  );
+          console.log(
+            `[LONG SIGNAL] ${symbol} | Vol24h: ${volStr} | bd1(5m): ${bd1Str} | diffema20(10): ${diff10Str}`
+          );
 
-                  const msg =
-                    `<b>🟢 LONG ${coinName}</b>\n` +
-                    `• Vol 24h: <b>${volStr} USDT</b>\n` +
-                    `• bd2 (2 nến 15m): <b>${bd2Str}</b>\n` +
-                    `• bbt (15m đóng): <b>${bbt15Str}</b>\n` +
-                    `• egt (15m đóng): <b>${egt15Str}</b>\n` +
-                    `<a href="${link}">🔗 Giao dịch OKX</a>`;
+          const msg =
+            `<b>🟢 LONG ${coinName}</b>\n` +
+            `• Vol 24h: <b>${volStr} USDT</b>\n` +
+            `• bd1 (nến 5m): <b>${bd1Str}</b> (&lt; -3%)\n` +
+            `• diffema20 (10 nến 5m): <b>${diff10Str}</b> (> 3%)\n` +
+            `• Countdown: <b>12h</b>\n` +
+            `<a href="${link}">🔗 Giao dịch OKX</a>`;
 
-                  const sent = await sendTelegramMessage(msg);
-                  if (sent) counts.longOpened++;
-                }
-              }
-
-              // ===============================================================
-              // MỞ LỆNH SHORT: bd2 < -3%, bbd < 0%, egc > -0.5%
-              // ===============================================================
-              if (
-                isShortCandidate &&
-                bbdPercent15M < MAX_BBD_15M_SHORT &&
-                egcPercent15M > MIN_EGC_15M_SHORT
-              ) {
-                const shortSignalKey = `${symbol}_SHORT_SIGNAL`;
-                const shortTrackerKey = `${symbol}_SHORT_TRACKER`;
-                const currentLog = loadSentLog();
-                const lastShortSent = currentLog[shortSignalKey] || 0;
-
-                if (currentTime - lastShortSent >= COUNTDOWN_8H) {
-                  currentLog[shortSignalKey] = currentTime;
-                  currentLog[shortTrackerKey] = currentTime;
-                  saveSentLog(currentLog);
-
-                  const volStr = `${(coin.volUsdt / 1_000_000).toFixed(2)}M`;
-                  const bd2Str = `${bd2Percent.toFixed(2)}%`;
-                  const bbd15Str = `${bbdPercent15M.toFixed(2)}%`;
-                  const egc15Str = `${egcPercent15M >= 0 ? '+' : ''}${egcPercent15M.toFixed(2)}%`;
-
-                  console.log(
-                    `[SHORT SIGNAL] ${symbol} | Vol24h: ${volStr} | bd2: ${bd2Str} | bbd(15m): ${bbd15Str} | egc(15m): ${egc15Str}`
-                  );
-
-                  const msg =
-                    `<b>🔴 SHORT ${coinName}</b>\n` +
-                    `• Vol 24h: <b>${volStr} USDT</b>\n` +
-                    `• bd2 (2 nến 15m): <b>${bd2Str}</b>\n` +
-                    `• bbd (15m đóng): <b>${bbd15Str}</b>\n` +
-                    `• egc (15m đóng): <b>${egc15Str}</b>\n` +
-                    `<a href="${link}">🔗 Giao dịch OKX</a>`;
-
-                  const sent = await sendTelegramMessage(msg);
-                  if (sent) counts.shortOpened++;
-                }
-              }
-            }
-          }
+          const sent = await sendTelegramMessage(msg);
+          if (sent) counts.longOpened++;
         }
       }
     }
 
-    // ---------------------------------------------------------------------
-    // BƯỚC 2: KIỂM TRA NHÁNH ĐÓNG LỆNH LONG / SHORT TRÊN NẾN 1H (GIỮ NGUYÊN)
-    // ---------------------------------------------------------------------
-    if (!isTrackingLong && !isTrackingShort) {
-      await sleep(40);
-      continue;
-    }
+    // =====================================================================
+    // PHẦN 2: KIỂM TRA ĐÓNG LỆNH (CÁC COIN ĐANG TRONG COUNTDOWN 12H)
+    // =====================================================================
+    const bbdPercent5M = ((low1 - bb5M.lower) / bb5M.lower) * 100;
+    const bbtPercent5M = ((high1 - bb5M.upper) / bb5M.upper) * 100;
 
-    const candles1H = await getCandles(symbol, '1H', 100);
-    if (!candles1H || candles1H.length < BB_PERIOD + 5) {
-      await sleep(40);
-      continue;
-    }
-
-    const currentCandle1H = candles1H[0];
-    const closed1HNewestFirst = candles1H.slice(1);
-    const closed1HChronological = [...closed1HNewestFirst].reverse();
-
-    const bb1H = calculateLatestBB(closed1HChronological, BB_PERIOD, BB_STD_DEV);
-    const currentHigh1H = parseFloat(currentCandle1H[2]);
-    const currentLow1H = parseFloat(currentCandle1H[3]);
-
-    if (!bb1H || bb1H.upper <= 0 || currentHigh1H <= 0 || currentLow1H <= 0) {
-      await sleep(40);
-      continue;
-    }
-
-    const bbtPercent1H = ((currentHigh1H - bb1H.upper) / bb1H.upper) * 100;
-    const tbtPercent1H = ((currentLow1H - bb1H.upper) / bb1H.upper) * 100;
-
-    // 1. Kiểm tra đóng lệnh LONG: Đang trong countdown 8H lệnh Long & bbt (1H hiện tại) > 0%
-    if (isTrackingLong && bbtPercent1H > MIN_BBT_1H_CLOSE_LONG) {
-      const currentLog = loadSentLog();
-      const trackerTime = currentLog[`${symbol}_LONG_TRACKER`] || 0;
-      const closeAlertKey = `${symbol}_LONG_CLOSE_ALERT`;
-      const lastCloseAlert = currentLog[closeAlertKey] || 0;
-
-      if (trackerTime > 0 && currentTime - trackerTime < COUNTDOWN_8H && lastCloseAlert < trackerTime) {
-        currentLog[closeAlertKey] = currentTime;
-        saveSentLog(currentLog);
-
-        const bbt1HStr = `+${bbtPercent1H.toFixed(2)}%`;
-        console.log(`[CLOSE LONG] ${symbol} | bbt (1H hiện tại): ${bbt1HStr}`);
-
-        const msg =
-          `<b>🟡 ĐÓNG LỆNH LONG ${coinName}</b>\n` +
-          `• bbt (1H hiện tại): <b>${bbt1HStr}</b> (> 0%)\n` +
-          `<a href="${link}">🔗 Giao dịch OKX</a>`;
-
-        const sent = await sendTelegramMessage(msg);
-        if (sent) counts.longClosed++;
-      }
-    }
-
-    // 2. Kiểm tra đóng lệnh SHORT: Đang trong countdown 8H lệnh Short & tbt (1H hiện tại) < 0%
-    if (isTrackingShort && tbtPercent1H < MAX_TBT_1H_CLOSE_SHORT) {
+    // 1. NHÁNH ĐÓNG LỆNH SHORT: bbd nến 5m < 0.5% và diffema20 (5 nến 5m) > -1%
+    if (
+      isTrackingShort &&
+      bbdPercent5M < MAX_BBD_CLOSE_SHORT &&
+      diffEma20_5 > MIN_DIFF_EMA20_5_CLOSE_SHORT
+    ) {
       const currentLog = loadSentLog();
       const trackerTime = currentLog[`${symbol}_SHORT_TRACKER`] || 0;
       const closeAlertKey = `${symbol}_SHORT_CLOSE_ALERT`;
       const lastCloseAlert = currentLog[closeAlertKey] || 0;
 
-      if (trackerTime > 0 && currentTime - trackerTime < COUNTDOWN_8H && lastCloseAlert < trackerTime) {
+      if (trackerTime > 0 && currentTime - trackerTime < COUNTDOWN_12H && lastCloseAlert < trackerTime) {
         currentLog[closeAlertKey] = currentTime;
         saveSentLog(currentLog);
 
-        const tbt1HStr = `${tbtPercent1H.toFixed(2)}%`;
-        console.log(`[CLOSE SHORT] ${symbol} | tbt (1H hiện tại): ${tbt1HStr}`);
+        const bbdStr = `${bbdPercent5M >= 0 ? '+' : ''}${bbdPercent5M.toFixed(2)}%`;
+        const diff5Str = `${diffEma20_5 >= 0 ? '+' : ''}${diffEma20_5.toFixed(2)}%`;
+
+        console.log(
+          `[CLOSE SHORT] ${symbol} | bbd(5m): ${bbdStr} | diffema20(5): ${diff5Str}`
+        );
 
         const msg =
           `<b>🔵 ĐÓNG LỆNH SHORT ${coinName}</b>\n` +
-          `• tbt (1H hiện tại): <b>${tbt1HStr}</b> (< 0%)\n` +
+          `• bbd (nến 5m): <b>${bbdStr}</b> (&lt; 0.5%)\n` +
+          `• diffema20 (5 nến 5m): <b>${diff5Str}</b> (> -1%)\n` +
           `<a href="${link}">🔗 Giao dịch OKX</a>`;
 
         const sent = await sendTelegramMessage(msg);
@@ -477,19 +443,52 @@ async function runScanner() {
       }
     }
 
-    await sleep(50);
+    // 2. NHÁNH ĐÓNG LỆNH LONG: bbt nến 5m > -0.5% và diffema20 (5 nến 5m) < 1%
+    if (
+      isTrackingLong &&
+      bbtPercent5M > MIN_BBT_CLOSE_LONG &&
+      diffEma20_5 < MAX_DIFF_EMA20_5_CLOSE_LONG
+    ) {
+      const currentLog = loadSentLog();
+      const trackerTime = currentLog[`${symbol}_LONG_TRACKER`] || 0;
+      const closeAlertKey = `${symbol}_LONG_CLOSE_ALERT`;
+      const lastCloseAlert = currentLog[closeAlertKey] || 0;
+
+      if (trackerTime > 0 && currentTime - trackerTime < COUNTDOWN_12H && lastCloseAlert < trackerTime) {
+        currentLog[closeAlertKey] = currentTime;
+        saveSentLog(currentLog);
+
+        const bbtStr = `${bbtPercent5M >= 0 ? '+' : ''}${bbtPercent5M.toFixed(2)}%`;
+        const diff5Str = `${diffEma20_5 >= 0 ? '+' : ''}${diffEma20_5.toFixed(2)}%`;
+
+        console.log(
+          `[CLOSE LONG] ${symbol} | bbt(5m): ${bbtStr} | diffema20(5): ${diff5Str}`
+        );
+
+        const msg =
+          `<b>🟡 ĐÓNG LỆNH LONG ${coinName}</b>\n` +
+          `• bbt (nến 5m): <b>${bbtStr}</b> (> -0.5%)\n` +
+          `• diffema20 (5 nến 5m): <b>${diff5Str}</b> (&lt; 1%)\n` +
+          `<a href="${link}">🔗 Giao dịch OKX</a>`;
+
+        const sent = await sendTelegramMessage(msg);
+        if (sent) counts.longClosed++;
+      }
+    }
+
+    await sleep(45);
   }
 
-  console.log('\n--- THỐNG KÊ TỔNG HỢP (COUNTDOWN 8H) ---');
+  console.log('\n--- THỐNG KÊ TỔNG HỢP (COUNTDOWN 12H) ---');
   console.log(`1. Tổng cặp USDT-SWAP: ${counts.totalSwaps}`);
   console.log(`2. Sau lọc Vol 24h > ${MIN_VOL_24H / 1_000_000}M: ${counts.afterVol24h}`);
-  console.log(`3. Sau lọc bd2 > ${MIN_BD2_LONG}% (Ứng viên LONG): ${counts.afterBd2Long}`);
-  console.log(`4. Sau lọc bd2 < ${MAX_BD2_SHORT}% (Ứng viên SHORT): ${counts.afterBd2Short}`);
-  console.log(`5. Đã báo mở LONG: ${counts.longOpened}`);
-  console.log(`6. Đã báo đóng LONG: ${counts.longClosed}`);
-  console.log(`7. Đã báo mở SHORT: ${counts.shortOpened}`);
-  console.log(`8. Đã báo đóng SHORT: ${counts.shortClosed}`);
-  console.log('----------------------------------------\n');
+  console.log(`3. Sau lọc bd1 > ${MIN_BD1_SHORT}% (Ứng viên SHORT): ${counts.afterBd1Short}`);
+  console.log(`4. Sau lọc bd1 < ${MAX_BD1_LONG}% (Ứng viên LONG): ${counts.afterBd1Long}`);
+  console.log(`5. Đã báo mở SHORT: ${counts.shortOpened}`);
+  console.log(`6. Đã báo đóng SHORT: ${counts.shortClosed}`);
+  console.log(`7. Đã báo mở LONG: ${counts.longOpened}`);
+  console.log(`8. Đã báo đóng LONG: ${counts.longClosed}`);
+  console.log('-----------------------------------------\n');
 }
 
 async function main() {
