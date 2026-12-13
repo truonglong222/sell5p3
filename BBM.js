@@ -21,7 +21,8 @@ const COUNTDOWN_8H = 8 * 60 * 60 * 1000;
 // Cấu hình các ngưỡng điều kiện chung
 const MIN_VOL_24H = 3_000_000;             // Volume 24h > 3 triệu USDT
 const MIN_HBB_PERCENT = 3.0;               // Hbb (nến vừa đóng) > 3%
-const MAX_ABS_DIFF_EMA10 = 0.3;            // -0.3% < diffema10 < 0.3%
+const MIN_DIFF_EMA10 = -1.0;               // diffema10 > -1%
+const MAX_DIFF_EMA10 = 0.5;                // diffema10 < 0.5%
 
 // Ngưỡng nhánh SHORT (nến 5m vừa đóng)
 const MIN_BBT_SHORT = 0.0;                 // bbt > 0%
@@ -335,11 +336,11 @@ async function runScanner() {
     // BƯỚC 1: LỌC MỞ LỆNH SHORT MỚI (CHỈ XÉT COIN ĐẠT VOLUME 24H > 3M)
     // ---------------------------------------------------------------------
     if (coin.volUsdt > MIN_VOL_24H) {
-      // Lọc Hbb (nến vừa đóng) > 3% và -0.3% < diffema10 < 0.3%
+      // Lọc Hbb (nến vừa đóng) > 3% và -1% < diffema10 < 0.5%
       if (
         hbbPercent > MIN_HBB_PERCENT &&
-        diffEma10Percent > -MAX_ABS_DIFF_EMA10 &&
-        diffEma10Percent < MAX_ABS_DIFF_EMA10
+        diffEma10Percent > MIN_DIFF_EMA10 &&
+        diffEma10Percent < MAX_DIFF_EMA10
       ) {
         counts.afterHbbAndDiffEma++;
 
@@ -374,7 +375,7 @@ async function runScanner() {
               `<b>🔴 SHORT ${coinName} (5m)</b>\n` +
               `• Vol 24h: <b>${volStr} USDT</b>\n` +
               `• Hbb (5m đóng): <b>${hbbStr}</b> (&gt; 3%)\n` +
-              `• diffema10: <b>${diffEmaStr}</b> (-0.3% ~ +0.3%)\n` +
+              `• diffema10: <b>${diffEmaStr}</b> (-1% ~ +0.5%)\n` +
               `• bbt (5m đóng): <b>${bbtStr}</b> (&gt; 0%)\n` +
               `• egt (5m đóng): <b>${egtStr}</b> (0% ~ 1%)\n` +
               `<a href="${link}">🔗 Giao dịch OKX</a>`;
@@ -419,7 +420,7 @@ async function runScanner() {
   console.log('\n--- THỐNG KÊ TỔNG HỢP (NẾN 5M - COUNTDOWN 8H) ---');
   console.log(`1. Tổng cặp USDT-SWAP: ${counts.totalSwaps}`);
   console.log(`2. Sau lọc Vol 24h > ${MIN_VOL_24H / 1_000_000}M: ${counts.afterVol24h}`);
-  console.log(`3. Sau lọc Hbb > ${MIN_HBB_PERCENT}% & |diffema10| < ${MAX_ABS_DIFF_EMA10}%: ${counts.afterHbbAndDiffEma}`);
+  console.log(`3. Sau lọc Hbb > ${MIN_HBB_PERCENT}% & ${MIN_DIFF_EMA10}% < diffema10 < ${MAX_DIFF_EMA10}%: ${counts.afterHbbAndDiffEma}`);
   console.log(`4. Đã báo mở SHORT: ${counts.shortOpened}`);
   console.log(`5. Đã báo đóng SHORT: ${counts.shortClosed}`);
   console.log('--------------------------------------------------\n');
