@@ -15,8 +15,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DB_FILE = path.join(__dirname, 'sent_ema.json');
 
-// Cấu hình thời gian Cooldown / Countdown 8H
-const COUNTDOWN_8H = 8 * 60 * 60 * 1000;
+// Cấu hình thời gian Cooldown / Countdown 2H
+const COUNTDOWN_2H = 2 * 60 * 60 * 1000;
 
 // Cấu hình các ngưỡng điều kiện chung
 const MIN_VOL_24H = 3_000_000;             // Volume 24h > 3 triệu USDT
@@ -26,8 +26,8 @@ const MAX_DIFF_EMA10 = 0.5;                // diffema10 < 0.5%
 
 // Ngưỡng nhánh SHORT (nến 5m vừa đóng)
 const MIN_BBT_SHORT = 0.0;                 // bbt > 0%
-const MIN_EGT_SHORT = 0.0;                 // egt > 0%
-const MAX_EGT_SHORT = 1.0;                 // egt < 1%
+const MAX_BBT_SHORT = 2.0;                 // bbt < 2%
+const MIN_EGT_SHORT = 0.5;                 // egt > 0.5%
 const MAX_BBD_CLOSE_SHORT = 0.5;           // bbd < 0.5% -> Đóng Short
 
 // Thông số chỉ báo kỹ thuật
@@ -37,14 +37,7 @@ const BB_STD_DEV = 2;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function escapeHtml(str) {
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-}
-
-// Dọn dẹp log hết hạn sau 8H cho các key SHORT
+// Dọn dẹp log hết hạn sau 2H cho các key SHORT
 function cleanExpiredLogs(logData) {
   const now = Date.now();
   const cleanedLog = {};
@@ -57,7 +50,7 @@ function cleanExpiredLogs(logData) {
 
   for (const [key, timestamp] of Object.entries(logData)) {
     if (validSuffixes.some((suffix) => key.endsWith(suffix))) {
-      if (now - timestamp < COUNTDOWN_8H) {
+      if (now - timestamp < COUNTDOWN_2H) {
         cleanedLog[key] = timestamp;
       }
     }
@@ -178,6 +171,7 @@ async function getCandles(symbol, bar = '5m', limit = 100) {
   }
 }
 
+// Gửi tin nhắn dạng văn bản thuần (không dùng parse_mode) để loại bỏ hoàn toàn lỗi ký tự
 async function sendTelegramMessage(message, retries = 2) {
   if (!TELEGRAM_BOT_TOKEN || !TELEGRAM_CHAT_ID) {
     console.error('\n❌ [TELEGRAM ERROR] Thiếu cấu hình BOT_TOKEN hoặc CHAT_ID\n');
@@ -193,7 +187,6 @@ async function sendTelegramMessage(message, retries = 2) {
         {
           chat_id: TELEGRAM_CHAT_ID,
           text: message,
-          parse_mode: 'HTML',
           disable_web_page_preview: true
         },
         {
@@ -205,34 +198,6 @@ async function sendTelegramMessage(message, retries = 2) {
     } catch (err) {
       const errDesc = err.response ? JSON.stringify(err.response.data) : err.message;
       console.error(`Lỗi gửi Telegram (lần ${attempt}/${retries}):`, errDesc);
-
-      // Dự phòng: Nếu Telegram vẫn báo lỗi parse HTML entities, tự động gỡ thẻ HTML và gửi dạng văn bản thuần
-      if (err.response && err.response.status === 400 && errDesc.includes('parse entities')) {
-        try {
-          const plainText = message
-            .replace(/<a href="([^"]+)">([^<]+)<\/a>/g, '$2: $1')
-            .replace(/<[^>]+>/g, '')
-            .replace(/&lt;/g, '<')
-            .replace(/&gt;/g, '>')
-            .replace(/&amp;/g, '&');
-
-          await axios.post(
-            url,
-            {
-              chat_id: TELEGRAM_CHAT_ID,
-              text: plainText,
-              disable_web_page_preview: true
-            },
-            {
-              timeout: 15000,
-              httpsAgent: ipv4Agent
-            }
-          );
-          return true;
-        } catch (fallbackErr) {
-          console.error('Lỗi gửi Telegram fallback plain-text:', fallbackErr.message);
-        }
-      }
 
       if (attempt < retries) {
         await sleep(1500);
@@ -247,7 +212,7 @@ async function sendTelegramMessage(message, retries = 2) {
 // HÀM QUÉT TỔNG HỢP: NẾN 5M -> LỌC HBB & DIFFEMA10 -> MỞ/ĐÓNG LỆNH SHORT
 // =========================================================================
 async function runScanner() {
-  console.log('=== BẮT ĐẦU QUÉT TÍN HIỆU 5M SHORT & ĐÓNG LỆNH (COUNTDOWN 8H) ===\n');
+  console.log('=== BẮT ĐẦU QUÉT TÍN HIỆU 5M SHORT & ĐÓNG LỆNH (COUNTDOWN 2H) ===\n');
 
   const currentTime = Date.now();
   const { totalSwaps, targetCoins } = await getFilteredMarkets();
@@ -261,7 +226,7 @@ async function runScanner() {
     shortClosed: 0
   };
 
-  // Tạo tập hợp tất cả coin cần kiểm tra (coin đạt Vol > 3M + coin đang trong countdown 8H)
+  // Tạo tập hợp tất cả coin cần kiểm tra (coin đạt Vol > 3M + coin đang trong countdown 2H)
   const symbolMap = new Map();
   for (const coin of targetCoins) {
     symbolMap.set(coin.instId, coin);
@@ -277,17 +242,16 @@ async function runScanner() {
 
   for (const coin of symbolMap.values()) {
     const symbol = coin.instId;
-    const shortName = symbol.replace('-USDT-SWAP', '');
-    const coinName = escapeHtml(shortName);
-    const link = `https://www.okx.com/trade-swap/${encodeURIComponent(symbol.toLowerCase())}`;
+    const coinName = symbol.replace('-USDT-SWAP', '');
+    const link = `https://www.okx.com/trade-swap/${symbol.toLowerCase()}`;
 
     const latestLog = loadSentLog();
     const shortTrackerTime = latestLog[`${symbol}_SHORT_TRACKER`] || 0;
 
     const isTrackingShort =
-      shortTrackerTime > 0 && currentTime - shortTrackerTime < COUNTDOWN_8H;
+      shortTrackerTime > 0 && currentTime - shortTrackerTime < COUNTDOWN_2H;
 
-    // Gọi nến 5m cho coin đạt Vol 24h hoặc đang trong countdown 8H
+    // Gọi nến 5m cho coin đạt Vol 24h hoặc đang trong countdown 2H
     const candles5M = await getCandles(symbol, '5m', 100);
     if (!candles5M || candles5M.length < Math.max(BB_PERIOD, EMA20_PERIOD) + 12) {
       await sleep(40);
@@ -344,18 +308,18 @@ async function runScanner() {
       ) {
         counts.afterHbbAndDiffEma++;
 
-        // Báo SHORT: nến vừa đóng có bbt > 0% và 0% < egt < 1%
+        // Báo SHORT: nến vừa đóng có 0% < bbt < 2% và egt > 0.5%
         if (
           bbtPercent > MIN_BBT_SHORT &&
-          egtPercent > MIN_EGT_SHORT &&
-          egtPercent < MAX_EGT_SHORT
+          bbtPercent < MAX_BBT_SHORT &&
+          egtPercent > MIN_EGT_SHORT
         ) {
           const shortSignalKey = `${symbol}_SHORT_SIGNAL`;
           const shortTrackerKey = `${symbol}_SHORT_TRACKER`;
           const currentLog = loadSentLog();
           const lastShortSent = currentLog[shortSignalKey] || 0;
 
-          if (currentTime - lastShortSent >= COUNTDOWN_8H) {
+          if (currentTime - lastShortSent >= COUNTDOWN_2H) {
             currentLog[shortSignalKey] = currentTime;
             currentLog[shortTrackerKey] = currentTime;
             saveSentLog(currentLog);
@@ -370,15 +334,15 @@ async function runScanner() {
               `[SHORT SIGNAL 5M] ${symbol} | Vol24h: ${volStr} | Hbb: ${hbbStr} | diffema10: ${diffEmaStr} | bbt: ${bbtStr} | egt: ${egtStr}`
             );
 
-            // Lưu ý: Dùng &gt; và &lt; để an toàn tuyệt đối với HTML parser của Telegram
+            // Nội dung văn bản thuần, không dùng ký tự đặc biệt dễ gây lỗi Telegram
             const msg =
-              `<b>🔴 SHORT ${coinName} (5m)</b>\n` +
-              `• Vol 24h: <b>${volStr} USDT</b>\n` +
-              `• Hbb (5m đóng): <b>${hbbStr}</b> (&gt; 3%)\n` +
-              `• diffema10: <b>${diffEmaStr}</b> (-1% ~ +0.5%)\n` +
-              `• bbt (5m đóng): <b>${bbtStr}</b> (&gt; 0%)\n` +
-              `• egt (5m đóng): <b>${egtStr}</b> (0% ~ 1%)\n` +
-              `<a href="${link}">🔗 Giao dịch OKX</a>`;
+              `🔴 SHORT ${coinName} (5m)\n` +
+              `- Vol 24h: ${volStr} USDT\n` +
+              `- Hbb (5m): ${hbbStr}\n` +
+              `- diffema10: ${diffEmaStr}\n` +
+              `- bbt (5m): ${bbtStr}\n` +
+              `- egt (5m): ${egtStr}\n` +
+              `Link OKX: ${link}`;
 
             const sent = await sendTelegramMessage(msg);
             if (sent) counts.shortOpened++;
@@ -388,7 +352,7 @@ async function runScanner() {
     }
 
     // ---------------------------------------------------------------------
-    // BƯỚC 2: KIỂM TRA ĐÓNG LỆNH SHORT CHO COIN ĐANG COUNTDOWN 8H (NẾN 5M ĐÓNG)
+    // BƯỚC 2: KIỂM TRA ĐÓNG LỆNH SHORT CHO COIN ĐANG COUNTDOWN 2H (NẾN 5M ĐÓNG)
     // ---------------------------------------------------------------------
     // Đang countdown SHORT & nến 5m vừa đóng có bbd < 0.5% -> Báo đóng lệnh SHORT
     if (isTrackingShort && bbdPercent < MAX_BBD_CLOSE_SHORT) {
@@ -397,7 +361,7 @@ async function runScanner() {
       const closeAlertKey = `${symbol}_SHORT_CLOSE_ALERT`;
       const lastCloseAlert = currentLog[closeAlertKey] || 0;
 
-      if (trackerTime > 0 && currentTime - trackerTime < COUNTDOWN_8H && lastCloseAlert < trackerTime) {
+      if (trackerTime > 0 && currentTime - trackerTime < COUNTDOWN_2H && lastCloseAlert < trackerTime) {
         currentLog[closeAlertKey] = currentTime;
         saveSentLog(currentLog);
 
@@ -405,9 +369,9 @@ async function runScanner() {
         console.log(`[CLOSE SHORT 5M] ${symbol} | bbd (5m đóng): ${bbdStr}`);
 
         const msg =
-          `<b>🔵 ĐÓNG LỆNH SHORT ${coinName} (5m)</b>\n` +
-          `• bbd (5m đóng): <b>${bbdStr}</b> (&lt; 0.5%)\n` +
-          `<a href="${link}">🔗 Giao dịch OKX</a>`;
+          `🔵 DONG LENH SHORT ${coinName} (5m)\n` +
+          `- bbd (5m): ${bbdStr}\n` +
+          `Link OKX: ${link}`;
 
         const sent = await sendTelegramMessage(msg);
         if (sent) counts.shortClosed++;
@@ -417,7 +381,7 @@ async function runScanner() {
     await sleep(40);
   }
 
-  console.log('\n--- THỐNG KÊ TỔNG HỢP (NẾN 5M - COUNTDOWN 8H) ---');
+  console.log('\n--- THỐNG KÊ TỔNG HỢP (NẾN 5M - COUNTDOWN 2H) ---');
   console.log(`1. Tổng cặp USDT-SWAP: ${counts.totalSwaps}`);
   console.log(`2. Sau lọc Vol 24h > ${MIN_VOL_24H / 1_000_000}M: ${counts.afterVol24h}`);
   console.log(`3. Sau lọc Hbb > ${MIN_HBB_PERCENT}% & ${MIN_DIFF_EMA10}% < diffema10 < ${MAX_DIFF_EMA10}%: ${counts.afterHbbAndDiffEma}`);
