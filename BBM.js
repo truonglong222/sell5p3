@@ -370,11 +370,11 @@ async function runScanner() {
               const msg =
                 `<b>🔴 SHORT ${coinName} (5m)</b>\n` +
                 `• Vol 24h: <b>${volStr} USDT</b>\n` +
-                `• Hbb (5m đóng): <b>${hbbStr}</b> (> 3%)\n` +
+                `• Hbb (5m đóng): <b>${hbbStr}</b> (&gt; 3%)\n` +
                 `• diffema10: <b>${diffEma10Str}</b>\n` +
                 `• diffema20: <b>${diffEma20Str}</b>\n` +
-                `• bbt (5m đóng): <b>${bbtStr}</b> (> 0%)\n` +
-                `• egt (5m đóng): <b>${egtStr}</b> (> 0.5%)\n` +
+                `• bbt (5m đóng): <b>${bbtStr}</b> (&gt; 0%)\n` +
+                `• egt (5m đóng): <b>${egtStr}</b> (&gt; 0.5%)\n` +
                 `<a href="${link}">🔗 Giao dịch OKX</a>`;
 
               const sent = await sendTelegramMessage(msg);
@@ -408,11 +408,11 @@ async function runScanner() {
               const msg =
                 `<b>🟢 LONG ${coinName} (5m)</b>\n` +
                 `• Vol 24h: <b>${volStr} USDT</b>\n` +
-                `• Hbb (5m đóng): <b>${hbbStr}</b> (> 3%)\n` +
+                `• Hbb (5m đóng): <b>${hbbStr}</b> (&gt; 3%)\n` +
                 `• diffema10: <b>${diffEma10Str}</b>\n` +
                 `• diffema20: <b>${diffEma20Str}</b>\n` +
-                `• bbd (5m đóng): <b>${bbdStr}</b> (< 0%)\n` +
-                `• egc (5m đóng): <b>${egcStr}</b> (< -0.5%)\n` +
+                `• bbd (5m đóng): <b>${bbdStr}</b> (&lt; 0%)\n` +
+                `• egc (5m đóng): <b>${egcStr}</b> (&lt; -0.5%)\n` +
                 `<a href="${link}">🔗 Giao dịch OKX</a>`;
 
               const sent = await sendTelegramMessage(msg);
@@ -442,7 +442,7 @@ async function runScanner() {
 
         const msg =
           `<b>🔵 ĐÓNG LỆNH SHORT ${coinName} (5m)</b>\n` +
-          `• bbd (5m đóng): <b>${bbdStr}</b> (< 0.5%)\n` +
+          `• bbd (5m đóng): <b>${bbdStr}</b> (&lt; 0.5%)\n` +
           `<a href="${link}">🔗 Giao dịch OKX</a>`;
 
         const sent = await sendTelegramMessage(msg);
@@ -466,7 +466,7 @@ async function runScanner() {
 
         const msg =
           `<b>🟡 ĐÓNG LỆNH LONG ${coinName} (5m)</b>\n` +
-          `• bbt (5m đóng): <b>${bbtStr}</b> (> -0.5%)\n` +
+          `• bbt (5m đóng): <b>${bbtStr}</b> (&gt; -0.5%)\n` +
           `<a href="${link}">🔗 Giao dịch OKX</a>`;
 
         const sent = await sendTelegramMessage(msg);
