@@ -19,7 +19,7 @@ const DB_FILE = path.join(__dirname, 'sent_ema.json');
 const COUNTDOWN_3H = 3 * 60 * 60 * 1000;
 
 // Cấu hình các ngưỡng điều kiện chung
-const MIN_VOL_24H = 3_000_000;             // Volume 24h > 3 triệu USDT
+const MIN_VOL_24H = 2_000_000;             // Volume 24h > 2 triệu USDT
 const MIN_HBB_PERCENT = 2.0;               // Hbb nến số 1 > 2%
 const MIN_DIFF_EMA20 = -1.0;               // diffema20 > -1%
 const MAX_DIFF_EMA20 = 0.5;                // diffema20 < 0.5%
