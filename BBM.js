@@ -20,13 +20,13 @@ const COUNTDOWN_3H = 3 * 60 * 60 * 1000;
 
 // Cấu hình các ngưỡng điều kiện chung
 const MIN_VOL_24H = 3_000_000;             // Volume 24h > 3 triệu USDT
-const MIN_HBB_PERCENT = 3.0;               // Hbb nến số 1 > 3%
+const MIN_HBB_PERCENT = 2.0;               // Hbb nến số 1 > 2%
 const MIN_DIFF_EMA20 = -1.0;               // diffema20 > -1%
-const MAX_DIFF_EMA20 = 1.0;                // diffema20 < 1%
+const MAX_DIFF_EMA20 = 0.5;                // diffema20 < 0.5%
 
 // Ngưỡng chênh lệch % Hbb giữa nến 1-10 và nến 10-20
-const MIN_HBB_CHANGE = -30.0;              // > -30%
-const MAX_HBB_CHANGE = 30.0;               // < 30%
+const MIN_HBB_CHANGE = -20.0;              // > -20%
+const MAX_HBB_CHANGE = 20.0;               // < 20%
 
 // Ngưỡng đóng lệnh
 const MAX_BBD_CLOSE_SHORT = 0.5;           // bbd < 0.5% -> Đóng Short
@@ -219,7 +219,7 @@ async function getCandles(symbol, bar = '15m', limit = 100) {
   }
 }
 
-// Gửi tin nhắn văn bản thuần (không dùng parse_mode) để loại bỏ hoàn toàn lỗi ký tự
+// Gửi tin nhắn dạng văn bản thuần (không dùng parse_mode) để loại bỏ hoàn toàn lỗi ký tự
 async function sendTelegramMessage(message, retries = 2) {
   if (!TELEGRAM_BOT_TOKEN || !TELEGRAM_CHAT_ID) {
     console.error('\n❌ [TELEGRAM ERROR] Thiếu cấu hình BOT_TOKEN hoặc CHAT_ID\n');
@@ -530,7 +530,7 @@ async function runScanner() {
   console.log('\n--- THỐNG KÊ TỔNG HỢP (NẾN 15M - COUNTDOWN 3H) ---');
   console.log(`1. Tổng cặp USDT-SWAP: ${counts.totalSwaps}`);
   console.log(`2. Sau lọc Vol 24h > ${MIN_VOL_24H / 1_000_000}M: ${counts.afterVol24h}`);
-  console.log(`3. Sau lọc Hbb > 3%, diffema20, Hbb110, Hbb1020: ${counts.afterAllFilters}`);
+  console.log(`3. Sau lọc Hbb > ${MIN_HBB_PERCENT}%, diffema20 (${MIN_DIFF_EMA20}%..${MAX_DIFF_EMA20}%), Hbb110 & Hbb1020 (${MIN_HBB_CHANGE}%..${MAX_HBB_CHANGE}%): ${counts.afterAllFilters}`);
   console.log(`4. Đã báo mở SHORT: ${counts.shortOpened}`);
   console.log(`5. Đã báo mở LONG: ${counts.longOpened}`);
   console.log(`6. Đã báo đóng SHORT: ${counts.shortClosed}`);
