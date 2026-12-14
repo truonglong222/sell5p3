@@ -20,8 +20,8 @@ const COUNTDOWN_3H = 3 * 60 * 60 * 1000;
 
 // Cấu hình các ngưỡng điều kiện chung
 const MIN_VOL_24H = 2_000_000;             // Volume 24h > 2 triệu USDT
-const MIN_HBB_PERCENT = 2.0;               // Hbb nến số 1 > 2%
-const MIN_DIFF_EMA20 = -1.0;               // diffema20 > -1%
+const MIN_HBB_PERCENT = 2.5;               // Hbb nến số 1 > 2.5%
+const MIN_DIFF_EMA20 = -0.5;               // diffema20 > -0.5%
 const MAX_DIFF_EMA20 = 0.5;                // diffema20 < 0.5%
 
 // Ngưỡng chênh lệch % Hbb giữa nến 1-10 và nến 10-20
@@ -37,7 +37,7 @@ const EMA20_PERIOD = 20;
 const BB_PERIOD = 20;
 const BB_STD_DEV = 2;
 const ATR_PERIOD = 14;
-const ATR_MULTIPLIER = 3;
+const ATR_MULTIPLIER = 4;                  // Ngưỡng biến động 4 lần ATR
 const RECENT_CANDLES_CHECK = 5;            // Kiểm tra biến động giá trong 5 nến gần nhất
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -174,7 +174,7 @@ function calculateATRArray(closedCandlesChronological, period = 14) {
   return atrArray;
 }
 
-// Lấy danh sách USDT-SWAP và lọc Volume 24h > 3M USDT
+// Lấy danh sách USDT-SWAP và lọc Volume 24h > 2M USDT
 async function getFilteredMarkets() {
   let totalSwaps = 0;
   const targetCoins = [];
@@ -276,7 +276,7 @@ async function runScanner() {
     longClosed: 0
   };
 
-  // Tạo tập hợp tất cả coin cần kiểm tra (coin đạt Vol > 3M + coin đang trong countdown 3H Long hoặc Short)
+  // Tạo tập hợp tất cả coin cần kiểm tra (coin đạt Vol > 2M + coin đang trong countdown 3H Long hoặc Short)
   const symbolMap = new Map();
   for (const coin of targetCoins) {
     symbolMap.set(coin.instId, coin);
@@ -293,7 +293,6 @@ async function runScanner() {
   for (const coin of symbolMap.values()) {
     const symbol = coin.instId;
     const coinName = symbol.replace('-USDT-SWAP', '');
-    // Link rút gọn không chứa ký tự đặc biệt gây lỗi
     const shortLink = `okx.com/trade-swap/${symbol.toLowerCase()}`;
 
     const latestLog = loadSentLog();
@@ -368,7 +367,7 @@ async function runScanner() {
     const bbdPercent = ((lastLow - bb1.lower) / bb1.lower) * 100;
 
     // ---------------------------------------------------------------------
-    // BƯỚC 1: LỌC MỞ LỆNH MỚI (CHỈ XÉT COIN ĐẠT VOLUME 24H > 3M)
+    // BƯỚC 1: LỌC MỞ LỆNH MỚI (CHỈ XÉT COIN ĐẠT VOLUME 24H > 2M)
     // ---------------------------------------------------------------------
     if (coin.volUsdt > MIN_VOL_24H) {
       const passHbb = hbb1 > MIN_HBB_PERCENT;
@@ -382,9 +381,9 @@ async function runScanner() {
       if (passHbb && passDiffEma20 && passHbb110 && passHbb1020) {
         counts.afterAllFilters++;
 
-        // Kiểm tra biến động giá 5 nến gần nhất (từ nến số 1 đến nến số 5) so với 3 * ATR
-        let hasUpSpikeOver3ATR = false;
-        let hasDownSpikeUnderMinus3ATR = false;
+        // Kiểm tra biến động giá 5 nến gần nhất (từ nến số 1 đến nến số 5) so với 4 * ATR
+        let hasUpSpikeOver4ATR = false;
+        let hasDownSpikeUnderMinus4ATR = false;
 
         for (let k = 0; k < RECENT_CANDLES_CHECK; k++) {
           const cIdx = idx1 - k;
@@ -394,17 +393,17 @@ async function runScanner() {
           const priceMove = cClose - cOpen;
 
           if (priceMove > ATR_MULTIPLIER * cATR) {
-            hasUpSpikeOver3ATR = true;
+            hasUpSpikeOver4ATR = true;
           }
           if (priceMove < -ATR_MULTIPLIER * cATR) {
-            hasDownSpikeUnderMinus3ATR = true;
+            hasDownSpikeUnderMinus4ATR = true;
           }
         }
 
         const formatSign = (num) => `${num >= 0 ? '+' : ''}${num.toFixed(2)}%`;
 
-        // --- NHÁNH BÁO SHORT: bbt > 0 và 5 nến gần không có nến tăng > 3 * ATR ---
-        if (bbtPercent > 0 && !hasUpSpikeOver3ATR) {
+        // --- NHÁNH BÁO SHORT: bbt > 0 và 5 nến gần không có nến tăng > 4 * ATR ---
+        if (bbtPercent > 0 && !hasUpSpikeOver4ATR) {
           const shortSignalKey = `${symbol}_SHORT_SIGNAL`;
           const shortTrackerKey = `${symbol}_SHORT_TRACKER`;
           const currentLog = loadSentLog();
@@ -419,7 +418,6 @@ async function runScanner() {
               `[SHORT 15M] ${coinName} | diffema20: ${formatSign(diffEma20Percent)} | Hbb: ${hbb1.toFixed(2)}% | Hbb110: ${formatSign(hbb110Percent)} | Hbb1020: ${formatSign(hbb1020Percent)}`
             );
 
-            // Tin nhắn thuần ASCII/UTF-8 sạch, không ký tự đặc biệt gây lỗi Telegram
             const msg =
               `SHORT ${coinName} (15m)\n` +
               `diffema20: ${formatSign(diffEma20Percent)}\n` +
@@ -433,8 +431,8 @@ async function runScanner() {
           }
         }
 
-        // --- NHÁNH BÁO LONG: bbd < 0 và 5 nến gần không có nến giảm < -3 * ATR ---
-        if (bbdPercent < 0 && !hasDownSpikeUnderMinus3ATR) {
+        // --- NHÁNH BÁO LONG: bbd < 0 và 5 nến gần không có nến giảm < -4 * ATR ---
+        if (bbdPercent < 0 && !hasDownSpikeUnderMinus4ATR) {
           const longSignalKey = `${symbol}_LONG_SIGNAL`;
           const longTrackerKey = `${symbol}_LONG_TRACKER`;
           const currentLog = loadSentLog();
