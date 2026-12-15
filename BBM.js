@@ -24,10 +24,6 @@ const MIN_HBB_PERCENT = 2.5;               // Hbb nến số 1 > 2.5%
 const MAX_DIFF_EMA30 = -1.0;               // diffema30 < -1%
 const MIN_DIFF_EMA10 = 0.5;                // diffema10 > 0.5%
 
-// Ngưỡng chênh lệch % Hbb giữa nến 1-10 và nến 10-20
-const MIN_HBB_CHANGE = -20.0;              // > -20%
-const MAX_HBB_CHANGE = 20.0;               // < 20%
-
 // Ngưỡng đóng lệnh SHORT
 const MAX_BBD_CLOSE_SHORT = 0.5;           // bbd < 0.5% -> Đóng Short
 
@@ -110,29 +106,24 @@ function calculateEMAArray(closes, period) {
   return emaArray;
 }
 
-// Tính chuỗi Bollinger Bands (Upper, Middle, Lower) cho toàn bộ mảng nến (thứ tự cũ -> mới)
-function calculateBBArray(closedCandlesChronological, period = 20, multiplier = 2) {
-  const bbArray = new Array(closedCandlesChronological.length).fill(null);
-  if (closedCandlesChronological.length < period) return bbArray;
+// Tính Bollinger Bands (Upper, Middle, Lower) tại nến vừa đóng gần nhất (thứ tự cũ -> mới)
+function calculateLatestBB(closedCandlesChronological, period = 20, multiplier = 2) {
+  if (closedCandlesChronological.length < period) return null;
 
-  const closes = closedCandlesChronological.map((c) => parseFloat(c[4]));
+  const recentCandles = closedCandlesChronological.slice(-period);
+  const closes = recentCandles.map((c) => parseFloat(c[4]));
 
-  for (let i = period - 1; i < closes.length; i++) {
-    const slice = closes.slice(i - period + 1, i + 1);
-    const sum = slice.reduce((acc, val) => acc + val, 0);
-    const sma = sum / period;
+  const sum = closes.reduce((acc, val) => acc + val, 0);
+  const sma = sum / period;
 
-    const variance = slice.reduce((acc, val) => acc + Math.pow(val - sma, 2), 0) / period;
-    const stdDev = Math.sqrt(variance);
+  const variance = closes.reduce((acc, val) => acc + Math.pow(val - sma, 2), 0) / period;
+  const stdDev = Math.sqrt(variance);
 
-    bbArray[i] = {
-      upper: sma + multiplier * stdDev,
-      middle: sma,
-      lower: sma - multiplier * stdDev
-    };
-  }
-
-  return bbArray;
+  return {
+    upper: sma + multiplier * stdDev,
+    middle: sma,
+    lower: sma - multiplier * stdDev
+  };
 }
 
 // Tính chuỗi ATR (Average True Range) theo chuẩn Wilder (thứ tự cũ -> mới)
@@ -253,7 +244,7 @@ async function sendTelegramMessage(message, retries = 2) {
 }
 
 // =========================================================================
-// HÀM QUÉT TỔNG HỢP: NẾN 15M -> LỌC HBB, DIFFEMA30, DIFFEMA10, HBB110, HBB1020, X -> SHORT
+// HÀM QUÉT TỔNG HỢP: NẾN 15M -> LỌC HBB, DIFFEMA30, DIFFEMA10, X -> SHORT
 // =========================================================================
 async function runScanner() {
   console.log('=== BẮT ĐẦU QUÉT TÍN HIỆU 15M SHORT & ĐÓNG LỆNH (COUNTDOWN 3H) ===\n');
@@ -308,21 +299,16 @@ async function runScanner() {
     const closesChronological = closed15MChronological.map((c) => parseFloat(c[4]));
 
     const ema20Series = calculateEMAArray(closesChronological, EMA20_PERIOD);
-    const bbSeries = calculateBBArray(closed15MChronological, BB_PERIOD, BB_STD_DEV);
+    const bb1 = calculateLatestBB(closed15MChronological, BB_PERIOD, BB_STD_DEV);
     const atrSeries = calculateATRArray(closed15MChronological, ATR_PERIOD);
 
     const idx1 = closed15MChronological.length - 1;  // Nến số 1 (vừa đóng gần nhất)
     const idx10 = idx1 - 9;                          // Nến số 10
-    const idx20 = idx1 - 19;                         // Nến số 20
     const idx30 = idx1 - 29;                         // Nến số 30
 
     const candle1 = closed15MChronological[idx1];
     const lastHigh = parseFloat(candle1[2]);
     const lastLow = parseFloat(candle1[3]);
-
-    const bb1 = bbSeries[idx1];
-    const bb10 = bbSeries[idx10];
-    const bb20 = bbSeries[idx20];
 
     const ema20Candle1 = ema20Series[idx1];
     const ema20Candle10 = ema20Series[idx10];
@@ -331,8 +317,6 @@ async function runScanner() {
 
     if (
       !bb1 || bb1.lower <= 0 || bb1.upper <= 0 ||
-      !bb10 || bb10.lower <= 0 ||
-      !bb20 || bb20.lower <= 0 ||
       !ema20Candle1 || ema20Candle1 <= 0 ||
       !ema20Candle10 || ema20Candle10 <= 0 ||
       !ema20Candle30 || ema20Candle30 <= 0 ||
@@ -342,21 +326,10 @@ async function runScanner() {
       continue;
     }
 
-    // Tính Hbb tại nến số 1, số 10, số 20
+    // Tính Hbb tại nến số 1, diffema30, diffema10, bbt, bbd
     const hbb1 = ((bb1.upper - bb1.lower) / bb1.lower) * 100;
-    const hbb10 = ((bb10.upper - bb10.lower) / bb10.lower) * 100;
-    const hbb20 = ((bb20.upper - bb20.lower) / bb20.lower) * 100;
-
-    if (hbb10 <= 0 || hbb20 <= 0) {
-      await sleep(40);
-      continue;
-    }
-
-    // Tính diffema30, diffema10, Hbb110, Hbb1020, bbt, bbd
     const diffEma30Percent = ((ema20Candle1 - ema20Candle30) / ema20Candle30) * 100;
     const diffEma10Percent = ((ema20Candle1 - ema20Candle10) / ema20Candle10) * 100;
-    const hbb110Percent = ((hbb1 - hbb10) / hbb10) * 100;
-    const hbb1020Percent = ((hbb10 - hbb20) / hbb20) * 100;
 
     const bbtPercent = ((lastHigh - bb1.upper) / bb1.upper) * 100;
     const bbdPercent = ((lastLow - bb1.lower) / bb1.lower) * 100;
@@ -368,12 +341,8 @@ async function runScanner() {
       const passHbb = hbb1 > MIN_HBB_PERCENT;
       const passDiffEma30 = diffEma30Percent < MAX_DIFF_EMA30;
       const passDiffEma10 = diffEma10Percent > MIN_DIFF_EMA10;
-      const passHbb110 =
-        hbb110Percent > MIN_HBB_CHANGE && hbb110Percent < MAX_HBB_CHANGE;
-      const passHbb1020 =
-        hbb1020Percent > MIN_HBB_CHANGE && hbb1020Percent < MAX_HBB_CHANGE;
 
-      if (passHbb && passDiffEma30 && passDiffEma10 && passHbb110 && passHbb1020) {
+      if (passHbb && passDiffEma30 && passDiffEma10) {
         counts.afterAllFilters++;
 
         // Tìm nến biến động tăng giá lớn nhất trong 5 nến đóng gần nhất (nến 1 đến nến 5)
@@ -407,7 +376,7 @@ async function runScanner() {
             saveSentLog(currentLog);
 
             console.log(
-              `[SHORT 15M] ${coinName} | diffema30: ${formatSign(diffEma30Percent)} | diffema10: ${formatSign(diffEma10Percent)} | Hbb: ${hbb1.toFixed(2)}% | Hbb110: ${formatSign(hbb110Percent)} | Hbb1020: ${formatSign(hbb1020Percent)} | x: ${xRatio.toFixed(2)}`
+              `[SHORT 15M] ${coinName} | diffema30: ${formatSign(diffEma30Percent)} | diffema10: ${formatSign(diffEma10Percent)} | Hbb: ${hbb1.toFixed(2)}% | x: ${xRatio.toFixed(2)}`
             );
 
             const msg =
@@ -415,8 +384,6 @@ async function runScanner() {
               `diffema30: ${formatSign(diffEma30Percent)}\n` +
               `diffema10: ${formatSign(diffEma10Percent)}\n` +
               `Hbb: ${hbb1.toFixed(2)}%\n` +
-              `Hbb110: ${formatSign(hbb110Percent)}\n` +
-              `Hbb1020: ${formatSign(hbb1020Percent)}\n` +
               `x: ${xRatio.toFixed(2)}\n` +
               `Link: ${shortLink}`;
 
@@ -448,8 +415,6 @@ async function runScanner() {
           `diffema30: ${formatSign(diffEma30Percent)}\n` +
           `diffema10: ${formatSign(diffEma10Percent)}\n` +
           `Hbb: ${hbb1.toFixed(2)}%\n` +
-          `Hbb110: ${formatSign(hbb110Percent)}\n` +
-          `Hbb1020: ${formatSign(hbb1020Percent)}\n` +
           `bbd: ${formatSign(bbdPercent)}\n` +
           `Link: ${shortLink}`;
 
@@ -464,7 +429,7 @@ async function runScanner() {
   console.log('\n--- THỐNG KÊ TỔNG HỢP (NẾN 15M SHORT - COUNTDOWN 3H) ---');
   console.log(`1. Tổng cặp USDT-SWAP: ${counts.totalSwaps}`);
   console.log(`2. Sau lọc Vol 24h > ${MIN_VOL_24H / 1_000_000}M: ${counts.afterVol24h}`);
-  console.log(`3. Sau lọc Hbb > ${MIN_HBB_PERCENT}%, diffema30 < ${MAX_DIFF_EMA30}%, diffema10 > ${MIN_DIFF_EMA10}%, Hbb110 & Hbb1020: ${counts.afterAllFilters}`);
+  console.log(`3. Sau lọc Hbb > ${MIN_HBB_PERCENT}%, diffema30 < ${MAX_DIFF_EMA30}%, diffema10 > ${MIN_DIFF_EMA10}%: ${counts.afterAllFilters}`);
   console.log(`4. Đã báo mở SHORT: ${counts.shortOpened}`);
   console.log(`5. Đã báo đóng SHORT: ${counts.shortClosed}`);
   console.log('---------------------------------------------------------\n');
