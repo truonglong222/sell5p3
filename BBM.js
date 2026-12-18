@@ -20,9 +20,9 @@ const COUNTDOWN_3H = 3 * 60 * 60 * 1000;
 
 // Cấu hình các ngưỡng lọc
 const MIN_VOL_24H = 2_000_000;   // Volume 24h > 2 triệu USDT
-const MIN_BD5_5M = 5.0;          // bd5 nến 5m > 5%
-const MAX_RSI_5M = 65.0;         // RSI(14) nến 5m < 65
-const RSI_PERIOD = 14;
+const MIN_BD3_5M = 3.0;          // bd3 nến 5m > 3%
+const MAX_DIFF_EMA20 = -2.0;     // diffema20 nến 5m < -2%
+const EMA_PERIOD = 20;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -66,34 +66,27 @@ function saveSentLog(logData) {
   }
 }
 
-// Tính chỉ báo RSI theo chuẩn Wilder cho mảng giá đóng cửa (thứ tự cũ -> mới)
-function calculateRSI(closes, period = 14) {
-  if (closes.length <= period) return null;
+// Tính mảng giá trị EMA cho danh sách giá đóng cửa (thứ tự cũ -> mới)
+function calculateEMASeries(closes, period = 20) {
+  if (closes.length < period) return [];
 
-  let gains = 0;
-  let losses = 0;
+  const k = 2 / (period + 1);
+  const emaSeries = new Array(closes.length).fill(null);
 
-  for (let i = 1; i <= period; i++) {
-    const diff = closes[i] - closes[i - 1];
-    if (diff >= 0) gains += diff;
-    else losses -= diff;
+  // Giá trị EMA đầu tiên = SMA của `period` nến đầu tiên
+  let sum = 0;
+  for (let i = 0; i < period; i++) {
+    sum += closes[i];
+  }
+  let ema = sum / period;
+  emaSeries[period - 1] = ema;
+
+  for (let i = period; i < closes.length; i++) {
+    ema = closes[i] * k + ema * (1 - k);
+    emaSeries[i] = ema;
   }
 
-  let avgGain = gains / period;
-  let avgLoss = losses / period;
-
-  for (let i = period + 1; i < closes.length; i++) {
-    const diff = closes[i] - closes[i - 1];
-    const gain = diff > 0 ? diff : 0;
-    const loss = diff < 0 ? -diff : 0;
-
-    avgGain = (avgGain * (period - 1) + gain) / period;
-    avgLoss = (avgLoss * (period - 1) + loss) / period;
-  }
-
-  if (avgLoss === 0) return 100;
-  const rs = avgGain / avgLoss;
-  return 100 - 100 / (1 + rs);
+  return emaSeries;
 }
 
 // Lấy danh sách USDT-SWAP và lọc Volume 24h > 2M USDT
@@ -178,10 +171,10 @@ async function sendTelegramMessage(message, retries = 2) {
 }
 
 // =========================================================================
-// HÀM QUÉT CHÍNH: VOL > 2M -> BD5 (5M) > 5% -> RSI(14) (5M) < 65 -> BÁO SHORT
+// HÀM QUÉT CHÍNH: VOL > 2M -> BD3 (5M) > 3% -> DIFFEMA20 (5M) < -2% -> BÁO SHORT
 // =========================================================================
 async function runScanner() {
-  console.log('=== BẮT ĐẦU QUÉT TÍN HIỆU SHORT 5M (BD5 > 5% & RSI < 65) ===\n');
+  console.log('=== BẮT ĐẦU QUÉT TÍN HIỆU SHORT 5M (BD3 > 3% & DIFFEMA20 < -2%) ===\n');
 
   const currentTime = Date.now();
   const { totalSwaps, targetCoins } = await getFilteredMarkets();
@@ -189,8 +182,8 @@ async function runScanner() {
   const counts = {
     totalSwaps,
     afterVol24h: targetCoins.length,
-    afterBd5: 0,
-    afterRsi: 0,
+    afterBd3: 0,
+    afterDiffEma20: 0,
     shortSent: 0
   };
 
@@ -199,9 +192,9 @@ async function runScanner() {
     const coinName = symbol.replace('-USDT-SWAP', '');
     const shortLink = `okx.com/trade-swap/${symbol.toLowerCase()}`;
 
-    // Gọi nến 5m (lấy 100 nến để tính RSI chính xác)
+    // Gọi 100 nến 5m để EMA20 ổn định và đủ độ dài lấy nến số 20
     const candles5M = await getCandles(symbol, '5m', 100);
-    if (!candles5M || candles5M.length < RSI_PERIOD + 10) {
+    if (!candles5M || candles5M.length < EMA_PERIOD + 25) {
       await sleep(40);
       continue;
     }
@@ -209,51 +202,58 @@ async function runScanner() {
     // candles5M[0] là nến đang chạy; candles5M.slice(1) là các nến đã đóng (mới -> cũ)
     const closed5MChronological = [...candles5M.slice(1)].reverse(); // Thứ tự cũ -> mới
     const idx1 = closed5MChronological.length - 1; // Nến 5m số 1 (vừa đóng)
-    const idx5 = idx1 - 4;                         // Nến 5m số 5
+    const idx3 = idx1 - 2;                         // Nến 5m số 3
+    const idx20 = idx1 - 19;                       // Nến 5m số 20
 
     const close1 = parseFloat(closed5MChronological[idx1][4]);
-    const open5 = parseFloat(closed5MChronological[idx5][1]);
+    const open3 = parseFloat(closed5MChronological[idx3][1]);
 
-    if (!open5 || open5 <= 0 || !close1 || close1 <= 0) {
+    if (!open3 || open3 <= 0 || !close1 || close1 <= 0) {
       await sleep(40);
       continue;
     }
 
-    // 1. Tính bd5 (% biến động giá của 5 nến 5m gần nhất)
-    const bd5Percent = ((close1 - open5) / open5) * 100;
+    // 1. Tính bd3 (% biến động giá của 3 nến 5m gần nhất)
+    const bd3Percent = ((close1 - open3) / open3) * 100;
 
-    if (bd5Percent > MIN_BD5_5M) {
-      counts.afterBd5++;
+    if (bd3Percent > MIN_BD3_5M) {
+      counts.afterBd3++;
 
-      // 2. Tính RSI(14) khung 5m
+      // 2. Tính EMA20 của nến vừa đóng (idx1) và nến số 20 (idx20)
       const closes = closed5MChronological.map((c) => parseFloat(c[4]));
-      const rsi14 = calculateRSI(closes, RSI_PERIOD);
+      const emaSeries = calculateEMASeries(closes, EMA_PERIOD);
+      const emaNow = emaSeries[idx1];
+      const ema20 = emaSeries[idx20];
 
-      if (rsi14 !== null && rsi14 < MAX_RSI_5M) {
-        counts.afterRsi++;
+      if (emaNow !== null && ema20 !== null && ema20 > 0) {
+        const diffEma20 = ((emaNow - ema20) / ema20) * 100;
 
-        const shortSignalKey = `${symbol}_SHORT_SIGNAL`;
-        const currentLog = loadSentLog();
-        const lastSent = currentLog[shortSignalKey] || 0;
+        if (diffEma20 < MAX_DIFF_EMA20) {
+          counts.afterDiffEma20++;
 
-        if (currentTime - lastSent >= COUNTDOWN_3H) {
-          currentLog[shortSignalKey] = currentTime;
-          saveSentLog(currentLog);
+          const shortSignalKey = `${symbol}_SHORT_SIGNAL`;
+          const currentLog = loadSentLog();
+          const lastSent = currentLog[shortSignalKey] || 0;
 
-          const volM = (coin.volUsdt / 1_000_000).toFixed(2);
-          console.log(
-            `[SHORT 5M] ${coinName} | bd5: +${bd5Percent.toFixed(2)}% | RSI: ${rsi14.toFixed(2)} | Vol: ${volM}M`
-          );
+          if (currentTime - lastSent >= COUNTDOWN_3H) {
+            currentLog[shortSignalKey] = currentTime;
+            saveSentLog(currentLog);
 
-          const msg =
-            `SHORT ${coinName} (5m)\n` +
-            `bd5: +${bd5Percent.toFixed(2)}%\n` +
-            `RSI(14): ${rsi14.toFixed(2)}\n` +
-            `Vol 24h: ${volM}M USDT\n` +
-            `Link: ${shortLink}`;
+            const volM = (coin.volUsdt / 1_000_000).toFixed(2);
+            console.log(
+              `[SHORT 5M] ${coinName} | bd3: +${bd3Percent.toFixed(2)}% | diffEMA20: ${diffEma20.toFixed(2)}% | Vol: ${volM}M`
+            );
 
-          const sent = await sendTelegramMessage(msg);
-          if (sent) counts.shortSent++;
+            const msg =
+              `SHORT ${coinName} (5m)\n` +
+              `bd3: +${bd3Percent.toFixed(2)}%\n` +
+              `diffEMA20: ${diffEma20.toFixed(2)}%\n` +
+              `Vol 24h: ${volM}M USDT\n` +
+              `Link: ${shortLink}`;
+
+            const sent = await sendTelegramMessage(msg);
+            if (sent) counts.shortSent++;
+          }
         }
       }
     }
@@ -264,8 +264,8 @@ async function runScanner() {
   console.log('\n--- THỐNG KÊ QUÉT (5M) ---');
   console.log(`1. Tổng cặp USDT-SWAP: ${counts.totalSwaps}`);
   console.log(`2. Sau lọc Vol 24h > ${MIN_VOL_24H / 1_000_000}M: ${counts.afterVol24h}`);
-  console.log(`3. Sau lọc bd5 (5m) > ${MIN_BD5_5M}%: ${counts.afterBd5}`);
-  console.log(`4. Sau lọc RSI(14) < ${MAX_RSI_5M}: ${counts.afterRsi}`);
+  console.log(`3. Sau lọc bd3 (5m) > ${MIN_BD3_5M}%: ${counts.afterBd3}`);
+  console.log(`4. Sau lọc diffEMA20 < ${MAX_DIFF_EMA20}%: ${counts.afterDiffEma20}`);
   console.log(`5. Đã gửi báo SHORT: ${counts.shortSent}`);
   console.log('--------------------------\n');
 }
