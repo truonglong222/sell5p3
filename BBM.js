@@ -20,8 +20,8 @@ const COUNTDOWN_3H = 3 * 60 * 60 * 1000;
 
 // Cấu hình các ngưỡng lọc
 const MIN_VOL_24H = 2_000_000;   // Volume 24h > 2 triệu USDT
-const MIN_BD3_5M = 3.0;          // bd3 nến 5m > 3%
-const MAX_RSI_5M = 60.0;         // RSI(14) nến 5m < 60
+const MIN_BD5_5M = 5.0;          // bd5 nến 5m > 5%
+const MAX_RSI_5M = 65.0;         // RSI(14) nến 5m < 65
 const RSI_PERIOD = 14;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -178,10 +178,10 @@ async function sendTelegramMessage(message, retries = 2) {
 }
 
 // =========================================================================
-// HÀM QUÉT CHÍNH: VOL > 2M -> BD3 (5M) > 3% -> RSI(14) (5M) < 60 -> BÁO SHORT
+// HÀM QUÉT CHÍNH: VOL > 2M -> BD5 (5M) > 5% -> RSI(14) (5M) < 65 -> BÁO SHORT
 // =========================================================================
 async function runScanner() {
-  console.log('=== BẮT ĐẦU QUÉT TÍN HIỆU SHORT 5M (BD3 > 3% & RSI < 60) ===\n');
+  console.log('=== BẮT ĐẦU QUÉT TÍN HIỆU SHORT 5M (BD5 > 5% & RSI < 65) ===\n');
 
   const currentTime = Date.now();
   const { totalSwaps, targetCoins } = await getFilteredMarkets();
@@ -189,7 +189,7 @@ async function runScanner() {
   const counts = {
     totalSwaps,
     afterVol24h: targetCoins.length,
-    afterBd3: 0,
+    afterBd5: 0,
     afterRsi: 0,
     shortSent: 0
   };
@@ -209,21 +209,21 @@ async function runScanner() {
     // candles5M[0] là nến đang chạy; candles5M.slice(1) là các nến đã đóng (mới -> cũ)
     const closed5MChronological = [...candles5M.slice(1)].reverse(); // Thứ tự cũ -> mới
     const idx1 = closed5MChronological.length - 1; // Nến 5m số 1 (vừa đóng)
-    const idx3 = idx1 - 2;                         // Nến 5m số 3
+    const idx5 = idx1 - 4;                         // Nến 5m số 5
 
     const close1 = parseFloat(closed5MChronological[idx1][4]);
-    const open3 = parseFloat(closed5MChronological[idx3][1]);
+    const open5 = parseFloat(closed5MChronological[idx5][1]);
 
-    if (!open3 || open3 <= 0 || !close1 || close1 <= 0) {
+    if (!open5 || open5 <= 0 || !close1 || close1 <= 0) {
       await sleep(40);
       continue;
     }
 
-    // 1. Tính bd3 (% biến động giá của 3 nến 5m gần nhất)
-    const bd3Percent = ((close1 - open3) / open3) * 100;
+    // 1. Tính bd5 (% biến động giá của 5 nến 5m gần nhất)
+    const bd5Percent = ((close1 - open5) / open5) * 100;
 
-    if (bd3Percent > MIN_BD3_5M) {
-      counts.afterBd3++;
+    if (bd5Percent > MIN_BD5_5M) {
+      counts.afterBd5++;
 
       // 2. Tính RSI(14) khung 5m
       const closes = closed5MChronological.map((c) => parseFloat(c[4]));
@@ -242,12 +242,12 @@ async function runScanner() {
 
           const volM = (coin.volUsdt / 1_000_000).toFixed(2);
           console.log(
-            `[SHORT 5M] ${coinName} | bd3: +${bd3Percent.toFixed(2)}% | RSI: ${rsi14.toFixed(2)} | Vol: ${volM}M`
+            `[SHORT 5M] ${coinName} | bd5: +${bd5Percent.toFixed(2)}% | RSI: ${rsi14.toFixed(2)} | Vol: ${volM}M`
           );
 
           const msg =
             `SHORT ${coinName} (5m)\n` +
-            `bd3: +${bd3Percent.toFixed(2)}%\n` +
+            `bd5: +${bd5Percent.toFixed(2)}%\n` +
             `RSI(14): ${rsi14.toFixed(2)}\n` +
             `Vol 24h: ${volM}M USDT\n` +
             `Link: ${shortLink}`;
@@ -264,7 +264,7 @@ async function runScanner() {
   console.log('\n--- THỐNG KÊ QUÉT (5M) ---');
   console.log(`1. Tổng cặp USDT-SWAP: ${counts.totalSwaps}`);
   console.log(`2. Sau lọc Vol 24h > ${MIN_VOL_24H / 1_000_000}M: ${counts.afterVol24h}`);
-  console.log(`3. Sau lọc bd3 (5m) > ${MIN_BD3_5M}%: ${counts.afterBd3}`);
+  console.log(`3. Sau lọc bd5 (5m) > ${MIN_BD5_5M}%: ${counts.afterBd5}`);
   console.log(`4. Sau lọc RSI(14) < ${MAX_RSI_5M}: ${counts.afterRsi}`);
   console.log(`5. Đã gửi báo SHORT: ${counts.shortSent}`);
   console.log('--------------------------\n');
