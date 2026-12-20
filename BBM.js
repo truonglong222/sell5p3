@@ -22,6 +22,7 @@ const COUNTDOWN_3H = 3 * 60 * 60 * 1000;
 const MIN_VOL_24H = 2_000_000;   // Volume 24h > 2 triệu USDT
 const MIN_BD5_5M = 2.0;          // bd5 nến 5m > 2%
 const MAX_DIFF_EMA30 = -2.0;     // diffema30 nến 5m < -2%
+const MIN_BBT_5M = -0.5;         // bbt nến 5m > -0.5%
 const MAX_BBD_CLOSE_5M = 0.0;    // bbd nến 5m < 0% (báo đóng lệnh)
 const EMA_PERIOD = 20;
 const BB_PERIOD = 20;
@@ -285,10 +286,10 @@ async function runCloseScanner() {
 
 // =========================================================================
 // NHÁNH 2: QUÉT MỞ LỆNH SHORT
-// VOL > 2M -> BD5 > 2% -> NẾN ĐỎ -> DIFFEMA30 < -2% -> BBT > DIFFEMA30 / 4
+// VOL > 2M -> BD5 > 2% -> NẾN ĐỎ -> DIFFEMA30 < -2% -> BBT > -0.5%
 // =========================================================================
 async function runScanner() {
-  console.log('=== BẮT ĐẦU QUÉT TÍN HIỆU SHORT 5M (BD5 > 2%, NẾN ĐỎ, DIFFEMA30 < -2%, BBT > DIFFEMA30/4) ===\n');
+  console.log('=== BẮT ĐẦU QUÉT TÍN HIỆU SHORT 5M (BD5 > 2%, NẾN ĐỎ, DIFFEMA30 < -2%, BBT > -0.5%) ===\n');
 
   const currentTime = Date.now();
   const { totalSwaps, targetCoins } = await getFilteredMarkets();
@@ -299,7 +300,7 @@ async function runScanner() {
     afterBd5: 0,
     afterRedCandle: 0,
     afterDiffEma30: 0,
-    afterBbtThreshold: 0,
+    afterBbt: 0,
     shortSent: 0
   };
 
@@ -351,15 +352,14 @@ async function runScanner() {
           if (diffEma30 < MAX_DIFF_EMA30) {
             counts.afterDiffEma30++;
 
-            // 4. Tính bbt và lọc bbt > diffema30 / 4
+            // 4. Tính bbt và lọc bbt > -0.5%
             const bb = calculateBB(closes, BB_PERIOD, BB_STD_MULT);
 
             if (bb && bb.upper > 0) {
               const bbtPercent = ((high1 - bb.upper) / bb.upper) * 100;
-              const bbtThreshold = diffEma30 / 4;
 
-              if (bbtPercent > bbtThreshold) {
-                counts.afterBbtThreshold++;
+              if (bbtPercent > MIN_BBT_5M) {
+                counts.afterBbt++;
 
                 const shortSignalKey = `${symbol}_SHORT_SIGNAL`;
                 const currentLog = loadSentLog();
@@ -371,14 +371,14 @@ async function runScanner() {
 
                   const volM = (coin.volUsdt / 1_000_000).toFixed(2);
                   console.log(
-                    `[SHORT 5M] ${coinName} | bd5: +${bd5Percent.toFixed(2)}% | diffEMA30: ${diffEma30.toFixed(2)}% | bbt: ${bbtPercent.toFixed(2)}% (> ${bbtThreshold.toFixed(2)}%) | Vol: ${volM}M`
+                    `[SHORT 5M] ${coinName} | bd5: +${bd5Percent.toFixed(2)}% | diffEMA30: ${diffEma30.toFixed(2)}% | bbt: ${bbtPercent.toFixed(2)}% | Vol: ${volM}M`
                   );
 
                   const msg =
                     `SHORT ${coinName} (5m)\n` +
                     `bd5: +${bd5Percent.toFixed(2)}%\n` +
                     `diffEMA30: ${diffEma30.toFixed(2)}%\n` +
-                    `bbt: ${bbtPercent.toFixed(2)}% (ngưỡng > ${bbtThreshold.toFixed(2)}%)\n` +
+                    `bbt: ${bbtPercent.toFixed(2)}%\n` +
                     `Vol 24h: ${volM}M USDT\n` +
                     `Link: ${shortLink}`;
 
@@ -401,7 +401,7 @@ async function runScanner() {
   console.log(`3. Sau lọc bd5 (5m) > ${MIN_BD5_5M}%: ${counts.afterBd5}`);
   console.log(`4. Sau lọc nến đỏ: ${counts.afterRedCandle}`);
   console.log(`5. Sau lọc diffEMA30 < ${MAX_DIFF_EMA30}%: ${counts.afterDiffEma30}`);
-  console.log(`6. Sau lọc bbt > diffEMA30/4: ${counts.afterBbtThreshold}`);
+  console.log(`6. Sau lọc bbt > ${MIN_BBT_5M}%: ${counts.afterBbt}`);
   console.log(`7. Đã gửi báo SHORT: ${counts.shortSent}`);
   console.log('--------------------------\n');
 }
