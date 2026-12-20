@@ -22,7 +22,7 @@ const COUNTDOWN_3H = 3 * 60 * 60 * 1000;
 const MIN_VOL_24H = 2_000_000;   // Volume 24h > 2 triệu USDT
 const MIN_BD3_5M = 1.0;          // bd3 nến 5m > 1%
 const MAX_DIFF_EMA30 = -2.0;     // diffema30 nến 5m < -2%
-const MIN_DIFF_EMA5 = 0.5;       // diffema5 nến 5m > 0.5%
+const MIN_DIFF_EMA5 = 0.0;       // diffema5 nến 5m > 0%
 const MIN_BBT_5M = 0.0;          // bbt nến 5m > 0%
 const EMA_PERIOD = 20;
 const BB_PERIOD = 20;
@@ -186,10 +186,10 @@ async function sendTelegramMessage(message, retries = 2) {
 }
 
 // =========================================================================
-// HÀM QUÉT CHÍNH: VOL > 2M -> BD3 > 1% -> DIFFEMA30 < -2% -> DIFFEMA5 > 0.5% -> BBT > 0% -> SHORT
+// HÀM QUÉT CHÍNH: VOL > 2M -> BD3 > 1% -> DIFFEMA30 < -2% -> DIFFEMA5 > 0% -> BBT > 0% -> SHORT
 // =========================================================================
 async function runScanner() {
-  console.log('=== BẮT ĐẦU QUÉT TÍN HIỆU SHORT 5M (BD3 > 1%, DIFFEMA30 < -2%, DIFFEMA5 > 0.5%, BBT > 0%) ===\n');
+  console.log('=== BẮT ĐẦU QUÉT TÍN HIỆU SHORT 5M (BD3 > 1%, DIFFEMA30 < -2%, DIFFEMA5 > 0%, BBT > 0%) ===\n');
 
   const currentTime = Date.now();
   const { totalSwaps, targetCoins } = await getFilteredMarkets();
