@@ -20,11 +20,9 @@ const COUNTDOWN_3H = 3 * 60 * 60 * 1000;
 
 // Cấu hình các ngưỡng lọc
 const MIN_VOL_24H = 2_000_000;   // Volume 24h > 2 triệu USDT
-const MIN_BD3_5M = 1.0;          // bd3 nến 5m > 1%
+const MIN_BD5_5M = 2.0;          // bd5 nến 5m > 2%
 const MAX_DIFF_EMA30 = -2.0;     // diffema30 nến 5m < -2%
-const MIN_DIFF_EMA5 = 0.0;       // diffema5 nến 5m > 0%
-const MIN_HBBM_5M = 1.5;         // Hbbm nến 5m > 1.5%
-const MAX_BBM_CLOSE_5M = 0.0;    // bbm nến 5m < 0% (báo đóng lệnh)
+const MAX_BBD_CLOSE_5M = 0.0;    // bbd nến 5m < 0% (báo đóng lệnh)
 const EMA_PERIOD = 20;
 const BB_PERIOD = 20;
 const BB_STD_MULT = 2;
@@ -194,22 +192,22 @@ async function sendTelegramMessage(message, retries = 2) {
 }
 
 // =========================================================================
-// NHÁNH 1: QUÉT ĐÓNG LỆNH SHORT (Xét các coin đang trong countdown 3H, bbm < 0%)
+// NHÁNH 1: QUÉT ĐÓNG LỆNH SHORT (bbd < 0% và nến 5m vừa đóng là nến xanh)
 // =========================================================================
 async function runCloseScanner() {
-  console.log('=== BẮT ĐẦU QUÉT ĐÓNG LỆNH SHORT 5M (BBM < 0%) ===\n');
+  console.log('=== BẮT ĐẦU QUÉT ĐÓNG LỆNH SHORT 5M (BBD < 0% & NẾN XANH) ===\n');
 
   const currentTime = Date.now();
   const currentLog = loadSentLog();
 
-  // Lọc danh sách các coin đang có tín hiệu SHORT trong countdown 3H
   const activeSymbols = Object.keys(currentLog)
     .filter((key) => key.endsWith('_SHORT_SIGNAL'))
     .map((key) => key.replace('_SHORT_SIGNAL', ''));
 
   const counts = {
     activeInCountdown: activeSymbols.length,
-    afterBbmClose: 0,
+    afterBbdClose: 0,
+    afterGreenCandle: 0,
     closeSent: 0
   };
 
@@ -217,7 +215,6 @@ async function runCloseScanner() {
     const closeSignalKey = `${symbol}_SHORT_CLOSE`;
     const lastCloseSent = currentLog[closeSignalKey] || 0;
 
-    // Bỏ qua nếu đã gửi báo đóng lệnh trong countdown 3H
     if (currentTime - lastCloseSent < COUNTDOWN_3H) {
       continue;
     }
@@ -233,9 +230,11 @@ async function runCloseScanner() {
 
     const closed5MChronological = [...candles5M.slice(1)].reverse();
     const idx1 = closed5MChronological.length - 1;
+    const open1 = parseFloat(closed5MChronological[idx1][1]);
     const low1 = parseFloat(closed5MChronological[idx1][3]);
+    const close1 = parseFloat(closed5MChronological[idx1][4]);
 
-    if (!low1 || low1 <= 0) {
+    if (!open1 || open1 <= 0 || !low1 || low1 <= 0 || !close1 || close1 <= 0) {
       await sleep(40);
       continue;
     }
@@ -243,27 +242,32 @@ async function runCloseScanner() {
     const closes = closed5MChronological.map((c) => parseFloat(c[4]));
     const bb = calculateBB(closes, BB_PERIOD, BB_STD_MULT);
 
-    if (bb && bb.middle > 0) {
-      // bbm = chênh lệch % giá thấp nhất nến 5m vừa đóng với Bollinger Band mid
-      const bbmPercent = ((low1 - bb.middle) / bb.middle) * 100;
+    if (bb && bb.lower > 0) {
+      const bbdPercent = ((low1 - bb.lower) / bb.lower) * 100;
 
-      if (bbmPercent < MAX_BBM_CLOSE_5M) {
-        counts.afterBbmClose++;
+      if (bbdPercent < MAX_BBD_CLOSE_5M) {
+        counts.afterBbdClose++;
 
-        const latestLog = loadSentLog();
-        if (currentTime - (latestLog[closeSignalKey] || 0) >= COUNTDOWN_3H) {
-          latestLog[closeSignalKey] = currentTime;
-          saveSentLog(latestLog);
+        // Kiểm tra nến 5m vừa đóng là nến xanh (close1 > open1)
+        if (close1 > open1) {
+          counts.afterGreenCandle++;
 
-          console.log(`[CLOSE SHORT 5M] ${coinName} | bbm: ${bbmPercent.toFixed(2)}%`);
+          const latestLog = loadSentLog();
+          if (currentTime - (latestLog[closeSignalKey] || 0) >= COUNTDOWN_3H) {
+            latestLog[closeSignalKey] = currentTime;
+            saveSentLog(latestLog);
 
-          const msg =
-            `CLOSE SHORT ${coinName} (5m)\n` +
-            `bbm: ${bbmPercent.toFixed(2)}%\n` +
-            `Link: ${shortLink}`;
+            console.log(`[CLOSE SHORT 5M] ${coinName} | bbd: ${bbdPercent.toFixed(2)}% | Nến xanh`);
 
-          const sent = await sendTelegramMessage(msg);
-          if (sent) counts.closeSent++;
+            const msg =
+              `CLOSE SHORT ${coinName} (5m)\n` +
+              `bbd: ${bbdPercent.toFixed(2)}%\n` +
+              `Nến 5m: Xanh\n` +
+              `Link: ${shortLink}`;
+
+            const sent = await sendTelegramMessage(msg);
+            if (sent) counts.closeSent++;
+          }
         }
       }
     }
@@ -273,17 +277,18 @@ async function runCloseScanner() {
 
   console.log('\n--- THỐNG KÊ ĐÓNG LỆNH (5M) ---');
   console.log(`1. Coin đang countdown 3H: ${counts.activeInCountdown}`);
-  console.log(`2. Sau lọc bbm < ${MAX_BBM_CLOSE_5M}%: ${counts.afterBbmClose}`);
-  console.log(`3. Đã gửi báo ĐÓNG LỆNH: ${counts.closeSent}`);
+  console.log(`2. Sau lọc bbd < ${MAX_BBD_CLOSE_5M}%: ${counts.afterBbdClose}`);
+  console.log(`3. Sau lọc nến xanh: ${counts.afterGreenCandle}`);
+  console.log(`4. Đã gửi báo ĐÓNG LỆNH: ${counts.closeSent}`);
   console.log('-------------------------------\n');
 }
 
 // =========================================================================
 // NHÁNH 2: QUÉT MỞ LỆNH SHORT
-// VOL > 2M -> BD3 > 1% -> DIFFEMA30 < -2% -> DIFFEMA5 > 0% -> HBBM > 1.5%
+// VOL > 2M -> BD5 > 2% -> NẾN ĐỎ -> DIFFEMA30 < -2% -> BBT > DIFFEMA30 / 4
 // =========================================================================
 async function runScanner() {
-  console.log('=== BẮT ĐẦU QUÉT TÍN HIỆU SHORT 5M (BD3 > 1%, DIFFEMA30 < -2%, DIFFEMA5 > 0%, HBBM > 1.5%) ===\n');
+  console.log('=== BẮT ĐẦU QUÉT TÍN HIỆU SHORT 5M (BD5 > 2%, NẾN ĐỎ, DIFFEMA30 < -2%, BBT > DIFFEMA30/4) ===\n');
 
   const currentTime = Date.now();
   const { totalSwaps, targetCoins } = await getFilteredMarkets();
@@ -291,10 +296,10 @@ async function runScanner() {
   const counts = {
     totalSwaps,
     afterVol24h: targetCoins.length,
-    afterBd3: 0,
+    afterBd5: 0,
+    afterRedCandle: 0,
     afterDiffEma30: 0,
-    afterDiffEma5: 0,
-    afterHbbm: 0,
+    afterBbtThreshold: 0,
     shortSent: 0
   };
 
@@ -303,61 +308,58 @@ async function runScanner() {
     const coinName = symbol.replace('-USDT-SWAP', '');
     const shortLink = `okx.com/trade-swap/${symbol.toLowerCase()}`;
 
-    // Gọi 100 nến 5m để EMA20 ổn định và đủ độ dài tính nến số 30 & BB(20)
     const candles5M = await getCandles(symbol, '5m', 100);
     if (!candles5M || candles5M.length < EMA_PERIOD + 35) {
       await sleep(40);
       continue;
     }
 
-    // candles5M[0] là nến đang chạy; candles5M.slice(1) là các nến đã đóng (mới -> cũ)
-    const closed5MChronological = [...candles5M.slice(1)].reverse(); // Thứ tự cũ -> mới
+    const closed5MChronological = [...candles5M.slice(1)].reverse();
     const idx1 = closed5MChronological.length - 1; // Nến 5m số 1 (vừa đóng)
-    const idx3 = idx1 - 2;                         // Nến 5m số 3
     const idx5 = idx1 - 4;                         // Nến 5m số 5
     const idx30 = idx1 - 29;                       // Nến 5m số 30
 
+    const open1 = parseFloat(closed5MChronological[idx1][1]);
+    const high1 = parseFloat(closed5MChronological[idx1][2]);
     const close1 = parseFloat(closed5MChronological[idx1][4]);
-    const open3 = parseFloat(closed5MChronological[idx3][1]);
+    const open5 = parseFloat(closed5MChronological[idx5][1]);
 
-    if (!open3 || open3 <= 0 || !close1 || close1 <= 0) {
+    if (!open5 || open5 <= 0 || !open1 || open1 <= 0 || !high1 || high1 <= 0 || !close1 || close1 <= 0) {
       await sleep(40);
       continue;
     }
 
-    // 1. Tính bd3 (% biến động giá của 3 nến 5m gần nhất)
-    const bd3Percent = ((close1 - open3) / open3) * 100;
+    // 1. Tính bd5 (% biến động giá của 5 nến 5m gần nhất)
+    const bd5Percent = ((close1 - open5) / open5) * 100;
 
-    if (bd3Percent > MIN_BD3_5M) {
-      counts.afterBd3++;
+    if (bd5Percent > MIN_BD5_5M) {
+      counts.afterBd5++;
 
-      // 2. Tính EMA20 của nến số 1, nến số 5 và nến số 30
-      const closes = closed5MChronological.map((c) => parseFloat(c[4]));
-      const emaSeries = calculateEMASeries(closes, EMA_PERIOD);
-      const ema1 = emaSeries[idx1];
-      const ema5 = emaSeries[idx5];
-      const ema30 = emaSeries[idx30];
+      // 2. Lọc nến 5m vừa đóng là nến đỏ (close1 < open1)
+      if (close1 < open1) {
+        counts.afterRedCandle++;
 
-      if (ema1 !== null && ema1 > 0 && ema5 !== null && ema5 > 0 && ema30 !== null && ema30 > 0) {
-        const diffEma30 = ((ema1 - ema30) / ema30) * 100;
+        // 3. Tính diffema30 (% chênh lệch EMA20 nến số 1 và nến số 30)
+        const closes = closed5MChronological.map((c) => parseFloat(c[4]));
+        const emaSeries = calculateEMASeries(closes, EMA_PERIOD);
+        const ema1 = emaSeries[idx1];
+        const ema30 = emaSeries[idx30];
 
-        if (diffEma30 < MAX_DIFF_EMA30) {
-          counts.afterDiffEma30++;
+        if (ema1 !== null && ema1 > 0 && ema30 !== null && ema30 > 0) {
+          const diffEma30 = ((ema1 - ema30) / ema30) * 100;
 
-          // 3. Tính diffema5 (% chênh lệch EMA20 nến số 1 và nến số 5)
-          const diffEma5 = ((ema1 - ema5) / ema5) * 100;
+          if (diffEma30 < MAX_DIFF_EMA30) {
+            counts.afterDiffEma30++;
 
-          if (diffEma5 > MIN_DIFF_EMA5) {
-            counts.afterDiffEma5++;
-
-            // 4. Tính Hbbm (% chênh lệch Bollinger Band trên với Bollinger Band mid)
+            // 4. Tính bbt và lọc bbt > diffema30 / 4
             const bb = calculateBB(closes, BB_PERIOD, BB_STD_MULT);
 
-            if (bb && bb.upper > 0 && bb.middle > 0) {
-              const hbbmPercent = ((bb.upper - bb.middle) / bb.middle) * 100;
+            if (bb && bb.upper > 0) {
+              const bbtPercent = ((high1 - bb.upper) / bb.upper) * 100;
+              const bbtThreshold = diffEma30 / 4;
 
-              if (hbbmPercent > MIN_HBBM_5M) {
-                counts.afterHbbm++;
+              if (bbtPercent > bbtThreshold) {
+                counts.afterBbtThreshold++;
 
                 const shortSignalKey = `${symbol}_SHORT_SIGNAL`;
                 const currentLog = loadSentLog();
@@ -369,15 +371,14 @@ async function runScanner() {
 
                   const volM = (coin.volUsdt / 1_000_000).toFixed(2);
                   console.log(
-                    `[SHORT 5M] ${coinName} | bd3: +${bd3Percent.toFixed(2)}% | diffEMA30: ${diffEma30.toFixed(2)}% | diffEMA5: +${diffEma5.toFixed(2)}% | Hbbm: +${hbbmPercent.toFixed(2)}% | Vol: ${volM}M`
+                    `[SHORT 5M] ${coinName} | bd5: +${bd5Percent.toFixed(2)}% | diffEMA30: ${diffEma30.toFixed(2)}% | bbt: ${bbtPercent.toFixed(2)}% (> ${bbtThreshold.toFixed(2)}%) | Vol: ${volM}M`
                   );
 
                   const msg =
                     `SHORT ${coinName} (5m)\n` +
-                    `bd3: +${bd3Percent.toFixed(2)}%\n` +
+                    `bd5: +${bd5Percent.toFixed(2)}%\n` +
                     `diffEMA30: ${diffEma30.toFixed(2)}%\n` +
-                    `diffEMA5: +${diffEma5.toFixed(2)}%\n` +
-                    `Hbbm: +${hbbmPercent.toFixed(2)}%\n` +
+                    `bbt: ${bbtPercent.toFixed(2)}% (ngưỡng > ${bbtThreshold.toFixed(2)}%)\n` +
                     `Vol 24h: ${volM}M USDT\n` +
                     `Link: ${shortLink}`;
 
@@ -397,10 +398,10 @@ async function runScanner() {
   console.log('\n--- THỐNG KÊ QUÉT (5M) ---');
   console.log(`1. Tổng cặp USDT-SWAP: ${counts.totalSwaps}`);
   console.log(`2. Sau lọc Vol 24h > ${MIN_VOL_24H / 1_000_000}M: ${counts.afterVol24h}`);
-  console.log(`3. Sau lọc bd3 (5m) > ${MIN_BD3_5M}%: ${counts.afterBd3}`);
-  console.log(`4. Sau lọc diffEMA30 < ${MAX_DIFF_EMA30}%: ${counts.afterDiffEma30}`);
-  console.log(`5. Sau lọc diffEMA5 > ${MIN_DIFF_EMA5}%: ${counts.afterDiffEma5}`);
-  console.log(`6. Sau lọc Hbbm > ${MIN_HBBM_5M}%: ${counts.afterHbbm}`);
+  console.log(`3. Sau lọc bd5 (5m) > ${MIN_BD5_5M}%: ${counts.afterBd5}`);
+  console.log(`4. Sau lọc nến đỏ: ${counts.afterRedCandle}`);
+  console.log(`5. Sau lọc diffEMA30 < ${MAX_DIFF_EMA30}%: ${counts.afterDiffEma30}`);
+  console.log(`6. Sau lọc bbt > diffEMA30/4: ${counts.afterBbtThreshold}`);
   console.log(`7. Đã gửi báo SHORT: ${counts.shortSent}`);
   console.log('--------------------------\n');
 }
