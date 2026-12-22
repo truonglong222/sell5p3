@@ -21,7 +21,7 @@ const COUNTDOWN_30M = 30 * 60 * 1000;
 // Cấu hình các ngưỡng lọc
 const MIN_VOL_24H = 2_000_000;   // Volume 24h > 2 triệu USDT
 const MIN_CANDLE_CHANGE = 2.0;   // Nến 15m vừa đóng tăng > 2%
-const MIN_BBT_15M = 2.0;         // bbt > 2%
+const MIN_BBT_15M = 2.0;         // bbt nến 15m vừa đóng > 2%
 const MAX_BBTD_CLOSE_15M = 0.0;  // bbtd nến 15m hiện tại < 0% (báo đóng lệnh)
 const BB_PERIOD = 20;
 const BB_STD_MULT = 2;
@@ -254,7 +254,7 @@ async function runCloseScanner() {
 
 // =========================================================================
 // NHÁNH 2: QUÉT MỞ LỆNH SHORT
-// VOL > 2M -> NẾN 15M VỪA ĐÓNG > 2% -> BBT (CLOSE1 vs BB UPPER HIỆN TẠI) > 2% -> BÁO SHORT
+// VOL > 2M -> NẾN 15M VỪA ĐÓNG > 2% -> BBT > 2% -> BÁO SHORT
 // =========================================================================
 async function runScanner() {
   console.log('=== BẮT ĐẦU QUÉT TÍN HIỆU SHORT 15M (NẾN ĐÓNG > 2%, BBT > 2%) ===\n');
@@ -281,9 +281,9 @@ async function runScanner() {
       continue;
     }
 
-    // candles15M[0] là nến hiện tại đang chạy; candles15M[1] là nến vừa đóng
-    const all15MChronological = [...candles15M].reverse(); // Thứ tự cũ -> mới
-    const lastClosedCandle = all15MChronological[all15MChronological.length - 2];
+    // candles15M[0] là nến đang chạy; candles15M.slice(1) là các nến đã đóng (mới -> cũ)
+    const closed15MChronological = [...candles15M.slice(1)].reverse(); // Thứ tự cũ -> mới
+    const lastClosedCandle = closed15MChronological[closed15MChronological.length - 1];
 
     const open1 = parseFloat(lastClosedCandle[1]);
     const close1 = parseFloat(lastClosedCandle[4]);
@@ -299,12 +299,12 @@ async function runScanner() {
     if (candleChangePercent > MIN_CANDLE_CHANGE) {
       counts.afterCandleChange++;
 
-      // 2. Tính bbt = chênh lệch % giá đóng cửa nến 15m vừa đóng với BB trên nến 15m hiện tại
-      const closesAll = all15MChronological.map((c) => parseFloat(c[4]));
-      const bbCurrent = calculateBB(closesAll, BB_PERIOD, BB_STD_MULT);
+      // 2. Tính bbt = chênh lệch % giá đóng nến 15m vừa đóng với BB trên nến 15m vừa đóng
+      const closes = closed15MChronological.map((c) => parseFloat(c[4]));
+      const bb = calculateBB(closes, BB_PERIOD, BB_STD_MULT);
 
-      if (bbCurrent && bbCurrent.upper > 0) {
-        const bbtPercent = ((close1 - bbCurrent.upper) / bbCurrent.upper) * 100;
+      if (bb && bb.upper > 0) {
+        const bbtPercent = ((close1 - bb.upper) / bb.upper) * 100;
 
         if (bbtPercent > MIN_BBT_15M) {
           counts.afterBbt++;
