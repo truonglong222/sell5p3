@@ -21,7 +21,7 @@ const COUNTDOWN_30M = 30 * 60 * 1000;
 // Cấu hình các ngưỡng lọc
 const MIN_VOL_24H = 2_000_000;   // Volume 24h > 2 triệu USDT
 const MIN_CANDLE_CHANGE = 2.0;   // Nến 15m vừa đóng tăng > 2%
-const MIN_BBT_15M = 2.0;         // bbt nến 15m hiện tại > 2%
+const MIN_BBT_15M = 2.0;         // bbt > 2%
 const MAX_BBTD_CLOSE_15M = 0.0;  // bbtd nến 15m hiện tại < 0% (báo đóng lệnh)
 const BB_PERIOD = 20;
 const BB_STD_MULT = 2;
@@ -254,10 +254,10 @@ async function runCloseScanner() {
 
 // =========================================================================
 // NHÁNH 2: QUÉT MỞ LỆNH SHORT
-// VOL > 2M -> NẾN 15M VỪA ĐÓNG > 2% -> BBT (NẾN HIỆN TẠI) > 2% -> BÁO SHORT
+// VOL > 2M -> NẾN 15M VỪA ĐÓNG > 2% -> BBT (CLOSE1 vs BB UPPER HIỆN TẠI) > 2% -> BÁO SHORT
 // =========================================================================
 async function runScanner() {
-  console.log('=== BẮT ĐẦU QUÉT TÍN HIỆU SHORT 15M (NẾN ĐÓNG > 2%, BBT HIỆN TẠI > 2%) ===\n');
+  console.log('=== BẮT ĐẦU QUÉT TÍN HIỆU SHORT 15M (NẾN ĐÓNG > 2%, BBT > 2%) ===\n');
 
   const currentTime = Date.now();
   const { totalSwaps, targetCoins } = await getFilteredMarkets();
@@ -283,14 +283,12 @@ async function runScanner() {
 
     // candles15M[0] là nến hiện tại đang chạy; candles15M[1] là nến vừa đóng
     const all15MChronological = [...candles15M].reverse(); // Thứ tự cũ -> mới
-    const currentCandle = all15MChronological[all15MChronological.length - 1];
     const lastClosedCandle = all15MChronological[all15MChronological.length - 2];
 
-    const openCurrent = parseFloat(currentCandle[1]);
     const open1 = parseFloat(lastClosedCandle[1]);
     const close1 = parseFloat(lastClosedCandle[4]);
 
-    if (!openCurrent || openCurrent <= 0 || !open1 || open1 <= 0 || !close1 || close1 <= 0) {
+    if (!open1 || open1 <= 0 || !close1 || close1 <= 0) {
       await sleep(40);
       continue;
     }
@@ -301,12 +299,12 @@ async function runScanner() {
     if (candleChangePercent > MIN_CANDLE_CHANGE) {
       counts.afterCandleChange++;
 
-      // 2. Tính bbt = chênh lệch % giá mở cửa nến 15m hiện tại với BB trên nến 15m hiện tại
+      // 2. Tính bbt = chênh lệch % giá đóng cửa nến 15m vừa đóng với BB trên nến 15m hiện tại
       const closesAll = all15MChronological.map((c) => parseFloat(c[4]));
       const bbCurrent = calculateBB(closesAll, BB_PERIOD, BB_STD_MULT);
 
       if (bbCurrent && bbCurrent.upper > 0) {
-        const bbtPercent = ((openCurrent - bbCurrent.upper) / bbCurrent.upper) * 100;
+        const bbtPercent = ((close1 - bbCurrent.upper) / bbCurrent.upper) * 100;
 
         if (bbtPercent > MIN_BBT_15M) {
           counts.afterBbt++;
@@ -345,7 +343,7 @@ async function runScanner() {
   console.log(`1. Tổng cặp USDT-SWAP: ${counts.totalSwaps}`);
   console.log(`2. Sau lọc Vol 24h > ${MIN_VOL_24H / 1_000_000}M: ${counts.afterVol24h}`);
   console.log(`3. Sau lọc nến 15m vừa đóng > ${MIN_CANDLE_CHANGE}%: ${counts.afterCandleChange}`);
-  console.log(`4. Sau lọc bbt (nến hiện tại) > ${MIN_BBT_15M}%: ${counts.afterBbt}`);
+  console.log(`4. Sau lọc bbt > ${MIN_BBT_15M}%: ${counts.afterBbt}`);
   console.log(`5. Đã gửi báo SHORT: ${counts.shortSent}`);
   console.log('---------------------------\n');
 }
