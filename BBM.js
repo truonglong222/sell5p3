@@ -22,7 +22,7 @@ const COUNTDOWN_4H = 4 * 60 * 60 * 1000;
 const MIN_VOL_24H = 2_000_000;   // Volume 24h > 2 triệu USDT
 const MIN_CANDLE_CHANGE = 2.0;   // Nến 15m vừa đóng tăng > 2%
 const MIN_BBT_15M = 2.0;         // bbt nến 15m vừa đóng > 2%
-const MAX_BBMS_CLOSE_15M = 0.0;  // bbms nến 15m hiện tại < 0% (báo đóng lệnh)
+const MAX_BBMS_CLOSE_5M = 0.0;   // bbms nến 5m hiện tại < 0% (báo đóng lệnh)
 const BB_PERIOD = 20;
 const BB_STD_MULT = 2;
 
@@ -169,10 +169,10 @@ async function sendTelegramMessage(message, retries = 2) {
 }
 
 // =========================================================================
-// NHÁNH 1: QUÉT ĐÓNG LỆNH SHORT (Coin đang countdown 4H, nến 15m hiện tại bbms < 0%)
+// NHÁNH 1: QUÉT ĐÓNG LỆNH SHORT (Coin đang countdown 4H, nến 5m hiện tại bbms < 0%)
 // =========================================================================
 async function runCloseScanner() {
-  console.log('=== BẮT ĐẦU QUÉT ĐÓNG LỆNH SHORT 15M (BBMS < 0%) ===\n');
+  console.log('=== BẮT ĐẦU QUÉT ĐÓNG LỆNH SHORT 5M (BBMS < 0%) ===\n');
 
   const currentTime = Date.now();
   const currentLog = loadSentLog();
@@ -196,17 +196,17 @@ async function runCloseScanner() {
     }
 
     const coinName = symbol.replace('-USDT-SWAP', '');
-    const shortLink = `okx.com/trade-swap/${symbol.toLowerCase()}`;
+    const shortLink = `https://www.okx.com/trade-swap/${symbol.toLowerCase()}`;
 
-    const candles15M = await getCandles(symbol, '15m', 50);
-    if (!candles15M || candles15M.length < BB_PERIOD + 1) {
+    const candles5M = await getCandles(symbol, '5m', 50);
+    if (!candles5M || candles5M.length < BB_PERIOD + 1) {
       await sleep(40);
       continue;
     }
 
-    // Bao gồm cả nến 15m hiện tại đang chạy (candles15M[0]) để tính bbms
-    const all15MChronological = [...candles15M].reverse(); // Thứ tự cũ -> mới
-    const currentCandle = all15MChronological[all15MChronological.length - 1];
+    // Bao gồm cả nến 5m hiện tại đang chạy (candles5M[0]) để tính bbms
+    const all5MChronological = [...candles5M].reverse(); // Thứ tự cũ -> mới
+    const currentCandle = all5MChronological[all5MChronological.length - 1];
     const currentLow = parseFloat(currentCandle[3]);
 
     if (!currentLow || currentLow <= 0) {
@@ -214,14 +214,14 @@ async function runCloseScanner() {
       continue;
     }
 
-    const closes = all15MChronological.map((c) => parseFloat(c[4]));
+    const closes = all5MChronological.map((c) => parseFloat(c[4]));
     const bb = calculateBB(closes, BB_PERIOD, BB_STD_MULT);
 
     if (bb && bb.middle > 0) {
-      // bbms = chênh lệch % giá thấp nhất nến 15m hiện tại với BB mid nến 15m hiện tại
+      // bbms = chênh lệch % giá thấp nhất nến 5m hiện tại với BB mid nến 5m hiện tại
       const bbmsPercent = ((currentLow - bb.middle) / bb.middle) * 100;
 
-      if (bbmsPercent < MAX_BBMS_CLOSE_15M) {
+      if (bbmsPercent < MAX_BBMS_CLOSE_5M) {
         counts.afterBbmsClose++;
 
         const latestLog = loadSentLog();
@@ -229,10 +229,10 @@ async function runCloseScanner() {
           latestLog[closeSignalKey] = currentTime;
           saveSentLog(latestLog);
 
-          console.log(`[CLOSE SHORT 15M] ${coinName} | bbms: ${bbmsPercent.toFixed(2)}%`);
+          console.log(`[CLOSE SHORT 5M] ${coinName} | bbms: ${bbmsPercent.toFixed(2)}%`);
 
           const msg =
-            `CLOSE SHORT ${coinName} (15m)\n` +
+            `CLOSE SHORT ${coinName} (5m)\n` +
             `bbms: ${bbmsPercent.toFixed(2)}%\n` +
             `Link: ${shortLink}`;
 
@@ -245,16 +245,16 @@ async function runCloseScanner() {
     await sleep(40);
   }
 
-  console.log('\n--- THỐNG KÊ ĐÓNG LỆNH (15M) ---');
+  console.log('\n--- THỐNG KÊ ĐÓNG LỆNH (5M) ---');
   console.log(`1. Coin đang countdown 4H: ${counts.activeInCountdown}`);
-  console.log(`2. Sau lọc bbms < ${MAX_BBMS_CLOSE_15M}%: ${counts.afterBbmsClose}`);
+  console.log(`2. Sau lọc bbms < ${MAX_BBMS_CLOSE_5M}%: ${counts.afterBbmsClose}`);
   console.log(`3. Đã gửi báo ĐÓNG LỆNH: ${counts.closeSent}`);
-  console.log('--------------------------------\n');
+  console.log('-------------------------------\n');
 }
 
 // =========================================================================
 // NHÁNH 2: QUÉT MỞ LỆNH SHORT
-// VOL > 2M -> NẾN 15M VỪA ĐÓNG > 2% -> BBT > 2% -> BÁO SHORT
+// VOL > 2M -> NẾN 15M VỪA ĐÓNG > 2% -> BBT > 2% -> TÍNH HBBM 5M -> BÁO SHORT
 // =========================================================================
 async function runScanner() {
   console.log('=== BẮT ĐẦU QUÉT TÍN HIỆU SHORT 15M (NẾN ĐÓNG > 2%, BBT > 2%) ===\n');
@@ -273,7 +273,7 @@ async function runScanner() {
   for (const coin of targetCoins) {
     const symbol = coin.instId;
     const coinName = symbol.replace('-USDT-SWAP', '');
-    const shortLink = `okx.com/trade-swap/${symbol.toLowerCase()}`;
+    const shortLink = `https://www.okx.com/trade-swap/${symbol.toLowerCase()}`;
 
     const candles15M = await getCandles(symbol, '15m', 50);
     if (!candles15M || candles15M.length < BB_PERIOD + 2) {
@@ -314,18 +314,37 @@ async function runScanner() {
           const lastSent = currentLog[shortSignalKey] || 0;
 
           if (currentTime - lastSent >= COUNTDOWN_4H) {
+            // 3. Gọi nến 5m của coin thỏa mãn để tính Hbbm (nến 5m vừa đóng)
+            let hbbmText = 'N/A';
+            const candles5M = await getCandles(symbol, '5m', 50);
+
+            if (candles5M && candles5M.length >= BB_PERIOD + 2) {
+              const closed5MChronological = [...candles5M.slice(1)].reverse(); // Thứ tự cũ -> mới
+              const lastClosed5M = closed5MChronological[closed5MChronological.length - 1];
+              const close5M = parseFloat(lastClosed5M[4]);
+              const closes5M = closed5MChronological.map((c) => parseFloat(c[4]));
+              const bb5M = calculateBB(closes5M, BB_PERIOD, BB_STD_MULT);
+
+              if (close5M > 0 && bb5M && bb5M.middle > 0) {
+                const hbbmPercent = ((close5M - bb5M.middle) / bb5M.middle) * 100;
+                const sign = hbbmPercent >= 0 ? '+' : '';
+                hbbmText = `${sign}${hbbmPercent.toFixed(2)}%`;
+              }
+            }
+
             currentLog[shortSignalKey] = currentTime;
             saveSentLog(currentLog);
 
             const volM = (coin.volUsdt / 1_000_000).toFixed(2);
             console.log(
-              `[SHORT 15M] ${coinName} | Nến 15m: +${candleChangePercent.toFixed(2)}% | bbt: +${bbtPercent.toFixed(2)}% | Vol: ${volM}M`
+              `[SHORT 15M] ${coinName} | Nến 15m: +${candleChangePercent.toFixed(2)}% | bbt: +${bbtPercent.toFixed(2)}% | Hbbm(5m): ${hbbmText} | Vol: ${volM}M`
             );
 
             const msg =
               `SHORT ${coinName} (15m)\n` +
               `Nến 15m: +${candleChangePercent.toFixed(2)}%\n` +
               `bbt: +${bbtPercent.toFixed(2)}%\n` +
+              `Hbbm (5m): ${hbbmText}\n` +
               `Vol 24h: ${volM}M USDT\n` +
               `Link: ${shortLink}`;
 
