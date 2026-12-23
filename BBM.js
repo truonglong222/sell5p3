@@ -15,20 +15,20 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DB_FILE = path.join(__dirname, 'sent_ema.json');
 
-// Cấu hình Cooldown 30 phút dùng chung cho cả nhánh mở và đóng lệnh SHORT
-const COUNTDOWN_30M = 30 * 60 * 1000;
+// Cấu hình Cooldown 4 giờ dùng chung cho cả nhánh mở và đóng lệnh SHORT
+const COUNTDOWN_4H = 4 * 60 * 60 * 1000;
 
 // Cấu hình các ngưỡng lọc
 const MIN_VOL_24H = 2_000_000;   // Volume 24h > 2 triệu USDT
 const MIN_CANDLE_CHANGE = 2.0;   // Nến 15m vừa đóng tăng > 2%
 const MIN_BBT_15M = 2.0;         // bbt nến 15m vừa đóng > 2%
-const MAX_BBTD_CLOSE_15M = 0.0;  // bbtd nến 15m hiện tại < 0% (báo đóng lệnh)
+const MAX_BBMS_CLOSE_15M = 0.0;  // bbms nến 15m hiện tại < 0% (báo đóng lệnh)
 const BB_PERIOD = 20;
 const BB_STD_MULT = 2;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// Dọn dẹp log hết hạn sau 30 phút (giữ cả key _SHORT_SIGNAL và _SHORT_CLOSE)
+// Dọn dẹp log hết hạn sau 4 giờ (giữ cả key _SHORT_SIGNAL và _SHORT_CLOSE)
 function cleanExpiredLogs(logData) {
   const now = Date.now();
   const cleanedLog = {};
@@ -36,7 +36,7 @@ function cleanExpiredLogs(logData) {
   for (const [key, timestamp] of Object.entries(logData)) {
     if (
       (key.endsWith('_SHORT_SIGNAL') || key.endsWith('_SHORT_CLOSE')) &&
-      now - timestamp < COUNTDOWN_30M
+      now - timestamp < COUNTDOWN_4H
     ) {
       cleanedLog[key] = timestamp;
     }
@@ -169,10 +169,10 @@ async function sendTelegramMessage(message, retries = 2) {
 }
 
 // =========================================================================
-// NHÁNH 1: QUÉT ĐÓNG LỆNH SHORT (Coin đang countdown 30m, nến 15m hiện tại bbtd < 0%)
+// NHÁNH 1: QUÉT ĐÓNG LỆNH SHORT (Coin đang countdown 4H, nến 15m hiện tại bbms < 0%)
 // =========================================================================
 async function runCloseScanner() {
-  console.log('=== BẮT ĐẦU QUÉT ĐÓNG LỆNH SHORT 15M (BBTD < 0%) ===\n');
+  console.log('=== BẮT ĐẦU QUÉT ĐÓNG LỆNH SHORT 15M (BBMS < 0%) ===\n');
 
   const currentTime = Date.now();
   const currentLog = loadSentLog();
@@ -183,7 +183,7 @@ async function runCloseScanner() {
 
   const counts = {
     activeInCountdown: activeSymbols.length,
-    afterBbtdClose: 0,
+    afterBbmsClose: 0,
     closeSent: 0
   };
 
@@ -191,7 +191,7 @@ async function runCloseScanner() {
     const closeSignalKey = `${symbol}_SHORT_CLOSE`;
     const lastCloseSent = currentLog[closeSignalKey] || 0;
 
-    if (currentTime - lastCloseSent < COUNTDOWN_30M) {
+    if (currentTime - lastCloseSent < COUNTDOWN_4H) {
       continue;
     }
 
@@ -204,7 +204,7 @@ async function runCloseScanner() {
       continue;
     }
 
-    // Bao gồm cả nến 15m hiện tại đang chạy (candles15M[0]) để tính bbtd
+    // Bao gồm cả nến 15m hiện tại đang chạy (candles15M[0]) để tính bbms
     const all15MChronological = [...candles15M].reverse(); // Thứ tự cũ -> mới
     const currentCandle = all15MChronological[all15MChronological.length - 1];
     const currentLow = parseFloat(currentCandle[3]);
@@ -217,23 +217,23 @@ async function runCloseScanner() {
     const closes = all15MChronological.map((c) => parseFloat(c[4]));
     const bb = calculateBB(closes, BB_PERIOD, BB_STD_MULT);
 
-    if (bb && bb.upper > 0) {
-      // bbtd = chênh lệch % giá thấp nhất nến 15m hiện tại với BB trên nến 15m hiện tại
-      const bbtdPercent = ((currentLow - bb.upper) / bb.upper) * 100;
+    if (bb && bb.middle > 0) {
+      // bbms = chênh lệch % giá thấp nhất nến 15m hiện tại với BB mid nến 15m hiện tại
+      const bbmsPercent = ((currentLow - bb.middle) / bb.middle) * 100;
 
-      if (bbtdPercent < MAX_BBTD_CLOSE_15M) {
-        counts.afterBbtdClose++;
+      if (bbmsPercent < MAX_BBMS_CLOSE_15M) {
+        counts.afterBbmsClose++;
 
         const latestLog = loadSentLog();
-        if (currentTime - (latestLog[closeSignalKey] || 0) >= COUNTDOWN_30M) {
+        if (currentTime - (latestLog[closeSignalKey] || 0) >= COUNTDOWN_4H) {
           latestLog[closeSignalKey] = currentTime;
           saveSentLog(latestLog);
 
-          console.log(`[CLOSE SHORT 15M] ${coinName} | bbtd: ${bbtdPercent.toFixed(2)}%`);
+          console.log(`[CLOSE SHORT 15M] ${coinName} | bbms: ${bbmsPercent.toFixed(2)}%`);
 
           const msg =
             `CLOSE SHORT ${coinName} (15m)\n` +
-            `bbtd: ${bbtdPercent.toFixed(2)}%\n` +
+            `bbms: ${bbmsPercent.toFixed(2)}%\n` +
             `Link: ${shortLink}`;
 
           const sent = await sendTelegramMessage(msg);
@@ -246,8 +246,8 @@ async function runCloseScanner() {
   }
 
   console.log('\n--- THỐNG KÊ ĐÓNG LỆNH (15M) ---');
-  console.log(`1. Coin đang countdown 30m: ${counts.activeInCountdown}`);
-  console.log(`2. Sau lọc bbtd < ${MAX_BBTD_CLOSE_15M}%: ${counts.afterBbtdClose}`);
+  console.log(`1. Coin đang countdown 4H: ${counts.activeInCountdown}`);
+  console.log(`2. Sau lọc bbms < ${MAX_BBMS_CLOSE_15M}%: ${counts.afterBbmsClose}`);
   console.log(`3. Đã gửi báo ĐÓNG LỆNH: ${counts.closeSent}`);
   console.log('--------------------------------\n');
 }
@@ -313,7 +313,7 @@ async function runScanner() {
           const currentLog = loadSentLog();
           const lastSent = currentLog[shortSignalKey] || 0;
 
-          if (currentTime - lastSent >= COUNTDOWN_30M) {
+          if (currentTime - lastSent >= COUNTDOWN_4H) {
             currentLog[shortSignalKey] = currentTime;
             saveSentLog(currentLog);
 
