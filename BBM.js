@@ -15,8 +15,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DB_FILE = path.join(__dirname, 'sent_ema.json');
 
-// Cấu hình Cooldown 4 giờ dùng chung cho cả nhánh mở và đóng lệnh SHORT
-const COUNTDOWN_4H = 4 * 60 * 60 * 1000;
+// Cấu hình Cooldown 2 giờ dùng chung cho cả nhánh mở và đóng lệnh SHORT
+const COUNTDOWN_4H = 2 * 60 * 60 * 1000;
 
 // Cấu hình các ngưỡng lọc
 const MIN_VOL_24H = 2_000_000;   // Volume 24h > 2 triệu USDT
