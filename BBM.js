@@ -19,16 +19,16 @@ const DB_FILE = path.join(__dirname, 'sent_ema.json');
 const COUNTDOWN_4H = 2 * 60 * 60 * 1000;
 
 // Cấu hình các ngưỡng lọc
-const MIN_VOL_24H = 2_000_000;   // Volume 24h > 2 triệu USDT
+const MIN_VOL_24H = 1_000_000;   // Volume 24h > 1 triệu USDT
 const MIN_CANDLE_CHANGE = 2.0;   // Nến 15m vừa đóng tăng > 2%
 const MIN_BBT_15M = 2.0;         // bbt nến 15m vừa đóng > 2%
-const MAX_BBMS_CLOSE_5M = 0.0;   // bbms nến 5m hiện tại < 0% (báo đóng lệnh)
+const MAX_BBMS_CLOSE_5M = 1.0;   // bbms nến 5m hiện tại < 1% (báo đóng lệnh)
 const BB_PERIOD = 20;
 const BB_STD_MULT = 2;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// Dọn dẹp log hết hạn sau 4 giờ (giữ cả key _SHORT_SIGNAL và _SHORT_CLOSE)
+// Dọn dẹp log hết hạn sau 2 giờ (giữ cả key _SHORT_SIGNAL và _SHORT_CLOSE)
 function cleanExpiredLogs(logData) {
   const now = Date.now();
   const cleanedLog = {};
@@ -87,7 +87,7 @@ function calculateBB(closes, period = 20, mult = 2) {
   };
 }
 
-// Lấy danh sách USDT-SWAP và lọc Volume 24h > 2M USDT
+// Lấy danh sách USDT-SWAP và lọc Volume 24h > 1M USDT
 async function getFilteredMarkets() {
   let totalSwaps = 0;
   const targetCoins = [];
@@ -169,10 +169,10 @@ async function sendTelegramMessage(message, retries = 2) {
 }
 
 // =========================================================================
-// NHÁNH 1: QUÉT ĐÓNG LỆNH SHORT (Coin đang countdown 4H, nến 5m hiện tại bbms < 0%)
+// NHÁNH 1: QUÉT ĐÓNG LỆNH SHORT (Coin đang countdown, nến 5m hiện tại bbms < 1%)
 // =========================================================================
 async function runCloseScanner() {
-  console.log('=== BẮT ĐẦU QUÉT ĐÓNG LỆNH SHORT 5M (BBMS < 0%) ===\n');
+  console.log(`=== BẮT ĐẦU QUÉT ĐÓNG LỆNH SHORT 5M (BBMS < ${MAX_BBMS_CLOSE_5M}%) ===\n`);
 
   const currentTime = Date.now();
   const currentLog = loadSentLog();
@@ -246,7 +246,7 @@ async function runCloseScanner() {
   }
 
   console.log('\n--- THỐNG KÊ ĐÓNG LỆNH (5M) ---');
-  console.log(`1. Coin đang countdown 4H: ${counts.activeInCountdown}`);
+  console.log(`1. Coin đang countdown: ${counts.activeInCountdown}`);
   console.log(`2. Sau lọc bbms < ${MAX_BBMS_CLOSE_5M}%: ${counts.afterBbmsClose}`);
   console.log(`3. Đã gửi báo ĐÓNG LỆNH: ${counts.closeSent}`);
   console.log('-------------------------------\n');
@@ -254,7 +254,7 @@ async function runCloseScanner() {
 
 // =========================================================================
 // NHÁNH 2: QUÉT MỞ LỆNH SHORT
-// VOL > 2M -> NẾN 15M VỪA ĐÓNG > 2% -> BBT > 2% -> TÍNH HBBM 5M -> BÁO SHORT
+// VOL > 1M -> NẾN 15M VỪA ĐÓNG > 2% -> BBT > 2% -> TÍNH HBBM 5M -> BÁO SHORT
 // =========================================================================
 async function runScanner() {
   console.log('=== BẮT ĐẦU QUÉT TÍN HIỆU SHORT 15M (NẾN ĐÓNG > 2%, BBT > 2%) ===\n');
