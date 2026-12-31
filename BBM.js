@@ -14,30 +14,34 @@ const ipv4Agent = new https.Agent({ family: 4, keepAlive: true });
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DB_FILE = path.join(__dirname, 'sent_ema.json');
+const TRADES_FILE = path.join(__dirname, 'paper_trades.json');
+const HISTORY_FILE = path.join(__dirname, 'pnl_history.json');
 
-// Cấu hình Cooldown 1 giờ dùng chung cho cả nhánh mở và đóng lệnh SHORT
-const COUNTDOWN_4H = 1 * 60 * 60 * 1000;
+// Cấu hình Cooldown 1 giờ cho nhánh mở lệnh SHORT
+const COUNTDOWN_MS = 1 * 60 * 60 * 1000;
 
 // Cấu hình các ngưỡng lọc
 const MIN_VOL_24H = 1_000_000;   // Volume 24h > 1 triệu USDT
 const MIN_CANDLE_CHANGE = 2.0;   // Nến 15m vừa đóng tăng > 2%
 const MIN_BBT_15M = 2.0;         // bbt nến 15m vừa đóng > 2%
-const MAX_BBMS_CLOSE_5M = 1.0;   // bbms nến 5m hiện tại < 1% (báo đóng lệnh)
 const BB_PERIOD = 20;
 const BB_STD_MULT = 2;
 
+// Cấu hình Paper Trading (TP/SL theo Hbbm & Phí sàn)
+const TP_SL_HBBM_MULT = 0.5;     // TP = +(0.5*Hbbm)%, SL = -(0.5*Hbbm)%
+const FEE_ROUNDTRIP = 0.10;      // Phí Taker ước tính mở + đóng (0.10%)
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// Dọn dẹp log hết hạn sau 2 giờ (giữ cả key _SHORT_SIGNAL và _SHORT_CLOSE)
+// =========================================================================
+// QUẢN LÝ FILE JSON (sent_ema.json, paper_trades.json, pnl_history.json)
+// =========================================================================
 function cleanExpiredLogs(logData) {
   const now = Date.now();
   const cleanedLog = {};
 
   for (const [key, timestamp] of Object.entries(logData)) {
-    if (
-      (key.endsWith('_SHORT_SIGNAL') || key.endsWith('_SHORT_CLOSE')) &&
-      now - timestamp < COUNTDOWN_4H
-    ) {
+    if (key.endsWith('_SHORT_SIGNAL') && now - timestamp < COUNTDOWN_MS) {
       cleanedLog[key] = timestamp;
     }
   }
@@ -71,7 +75,84 @@ function saveSentLog(logData) {
   }
 }
 
-// Tính Bollinger Band (upper, middle, lower) tại nến cuối cùng của mảng closes (thứ tự cũ -> mới)
+function loadPaperData() {
+  try {
+    if (fs.existsSync(TRADES_FILE)) {
+      const data = fs.readFileSync(TRADES_FILE, 'utf8');
+      const parsed = data.trim() ? JSON.parse(data) : {};
+      return {
+        openTrades: parsed.openTrades || {}
+      };
+    }
+  } catch (e) {
+    console.error('Lỗi khi đọc paper_trades.json:', e.message);
+  }
+  return { openTrades: {} };
+}
+
+function savePaperData(paperData) {
+  try {
+    fs.writeFileSync(TRADES_FILE, JSON.stringify(paperData, null, 2), 'utf8');
+  } catch (e) {
+    console.error('Lỗi khi lưu paper_trades.json:', e.message);
+  }
+}
+
+// Ghi nhận lệnh vừa đóng vào pnl_history.json và tự tính lại tổng PnL
+function appendPnlHistory(tradeRecord) {
+  let history = [];
+
+  try {
+    if (fs.existsSync(HISTORY_FILE)) {
+      const raw = fs.readFileSync(HISTORY_FILE, 'utf8').trim();
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed.history)) {
+          history = parsed.history;
+        }
+      }
+    }
+  } catch (e) {
+    // Nếu bạn xóa tay bị lỗi cú pháp JSON thì tự bắt đầu lại từ mảng rỗng
+    history = [];
+  }
+
+  history.push(tradeRecord);
+
+  let wins = 0;
+  let losses = 0;
+  let totalPnl = 0;
+
+  for (const t of history) {
+    totalPnl += Number(t.netPnl || 0);
+    if (Number(t.netPnl || 0) > 0) wins++;
+    else losses++;
+  }
+
+  const total = history.length;
+  const winrate = total > 0 ? Number(((wins / total) * 100).toFixed(2)) : 0;
+
+  const output = {
+    summary: {
+      total,
+      wins,
+      losses,
+      winrate: `${winrate}%`,
+      totalPnl: Number(totalPnl.toFixed(2))
+    },
+    history
+  };
+
+  try {
+    fs.writeFileSync(HISTORY_FILE, JSON.stringify(output, null, 2), 'utf8');
+  } catch (e) {
+    console.error('Lỗi khi lưu pnl_history.json:', e.message);
+  }
+
+  return output.summary;
+}
+
+// Tính Bollinger Band (upper, middle, lower) tại nến cuối cùng của mảng closes (cũ -> mới)
 function calculateBB(closes, period = 20, mult = 2) {
   if (closes.length < period) return null;
 
@@ -169,92 +250,112 @@ async function sendTelegramMessage(message, retries = 2) {
 }
 
 // =========================================================================
-// NHÁNH 1: QUÉT ĐÓNG LỆNH SHORT (Coin đang countdown, nến 5m hiện tại bbms < 1%)
+// KIỂM TRA CHẠM TP / SL CHO CÁC LỆNH SHORT ĐANG MỞ (DÙNG NẾN 5M)
 // =========================================================================
-async function runCloseScanner() {
-  console.log(`=== BẮT ĐẦU QUÉT ĐÓNG LỆNH SHORT 5M (BBMS < ${MAX_BBMS_CLOSE_5M}%) ===\n`);
+async function checkOpenTradesTpSl() {
+  console.log('=== KIỂM TRA TP / SL CÁC LỆNH SHORT ĐANG MỞ ===\n');
 
   const currentTime = Date.now();
-  const currentLog = loadSentLog();
-
-  const activeSymbols = Object.keys(currentLog)
-    .filter((key) => key.endsWith('_SHORT_SIGNAL'))
-    .map((key) => key.replace('_SHORT_SIGNAL', ''));
+  const paperData = loadPaperData();
+  const openSymbols = Object.keys(paperData.openTrades);
 
   const counts = {
-    activeInCountdown: activeSymbols.length,
-    afterBbmsClose: 0,
-    closeSent: 0
+    openCount: openSymbols.length,
+    closedByTp: 0,
+    closedBySl: 0
   };
 
-  for (const symbol of activeSymbols) {
-    const closeSignalKey = `${symbol}_SHORT_CLOSE`;
-    const lastCloseSent = currentLog[closeSignalKey] || 0;
-
-    if (currentTime - lastCloseSent < COUNTDOWN_4H) {
-      continue;
-    }
-
+  for (const symbol of openSymbols) {
+    const trade = paperData.openTrades[symbol];
     const coinName = symbol.replace('-USDT-SWAP', '');
     const shortLink = `https://www.okx.com/trade-swap/${symbol.toLowerCase()}`;
 
     const candles5M = await getCandles(symbol, '5m', 50);
-    if (!candles5M || candles5M.length < BB_PERIOD + 1) {
+    if (!candles5M || candles5M.length === 0) {
       await sleep(40);
       continue;
     }
 
-    // Bao gồm cả nến 5m hiện tại đang chạy (candles5M[0]) để tính bbms
-    const all5MChronological = [...candles5M].reverse(); // Thứ tự cũ -> mới
-    const currentCandle = all5MChronological[all5MChronological.length - 1];
-    const currentLow = parseFloat(currentCandle[3]);
+    const all5MChronological = [...candles5M].reverse(); // Cũ -> mới
 
-    if (!currentLow || currentLow <= 0) {
-      await sleep(40);
-      continue;
-    }
+    // Dò các nến 5m tại/sau thời điểm mở lệnh để không bỏ sót râu nến giữa 2 lần chạy
+    const relevantCandles = all5MChronological.filter(
+      (c) => parseInt(c[0], 10) + 5 * 60 * 1000 > trade.entryTime
+    );
 
-    const closes = all5MChronological.map((c) => parseFloat(c[4]));
-    const bb = calculateBB(closes, BB_PERIOD, BB_STD_MULT);
+    let closeReason = null;
+    let exitPrice = 0;
 
-    if (bb && bb.middle > 0) {
-      // bbms = chênh lệch % giá thấp nhất nến 5m hiện tại với BB mid nến 5m hiện tại
-      const bbmsPercent = ((currentLow - bb.middle) / bb.middle) * 100;
+    for (const c of relevantCandles) {
+      const high = parseFloat(c[2]);
+      const low = parseFloat(c[3]);
 
-      if (bbmsPercent < MAX_BBMS_CLOSE_5M) {
-        counts.afterBbmsClose++;
-
-        const latestLog = loadSentLog();
-        if (currentTime - (latestLog[closeSignalKey] || 0) >= COUNTDOWN_4H) {
-          latestLog[closeSignalKey] = currentTime;
-          saveSentLog(latestLog);
-
-          console.log(`[CLOSE SHORT 5M] ${coinName} | bbms: ${bbmsPercent.toFixed(2)}%`);
-
-          const msg =
-            `CLOSE SHORT ${coinName} (5m)\n` +
-            `bbms: ${bbmsPercent.toFixed(2)}%\n` +
-            `Link: ${shortLink}`;
-
-          const sent = await sendTelegramMessage(msg);
-          if (sent) counts.closeSent++;
-        }
+      // Ưu tiên kiểm tra SL trước nếu cùng 1 cây nến quét cả 2
+      if (high >= trade.slPrice) {
+        closeReason = 'SL';
+        exitPrice = trade.slPrice;
+        break;
       }
+      if (low <= trade.tpPrice) {
+        closeReason = 'TP';
+        exitPrice = trade.tpPrice;
+        break;
+      }
+    }
+
+    if (closeReason) {
+      const rawPnl = ((trade.entryPrice - exitPrice) / trade.entryPrice) * 100;
+      const netPnl = rawPnl - FEE_ROUNDTRIP;
+
+      delete paperData.openTrades[symbol];
+      savePaperData(paperData);
+
+      const summary = appendPnlHistory({
+        symbol: coinName,
+        reason: closeReason,
+        entryTime: new Date(trade.entryTime).toISOString(),
+        exitTime: new Date(currentTime).toISOString(),
+        entryPrice: trade.entryPrice,
+        exitPrice: Number(exitPrice.toFixed(6)),
+        netPnl: Number(netPnl.toFixed(2))
+      });
+
+      if (closeReason === 'TP') counts.closedByTp++;
+      else counts.closedBySl++;
+
+      const pnlSign = netPnl >= 0 ? '+' : '';
+      const totalSign = summary.totalPnl >= 0 ? '+' : '';
+
+      console.log(
+        `[${closeReason}] ${coinName} | PnL: ${pnlSign}${netPnl.toFixed(2)}% | Tổng PnL: ${totalSign}${summary.totalPnl.toFixed(2)}%`
+      );
+
+      const msg =
+        `${closeReason} SHORT ${coinName}\n` +
+        `Vào: ${trade.entryPrice} | Ra: ${exitPrice.toFixed(6)}\n` +
+        `PnL lệnh (trừ phí): ${pnlSign}${netPnl.toFixed(2)}%\n` +
+        `--------------------\n` +
+        `Tổng lệnh: ${summary.total} (W: ${summary.wins} / L: ${summary.losses})\n` +
+        `Winrate: ${summary.winrate}\n` +
+        `Tổng PnL cộng dồn: ${totalSign}${summary.totalPnl.toFixed(2)}%\n` +
+        `Link: ${shortLink}`;
+
+      await sendTelegramMessage(msg);
     }
 
     await sleep(40);
   }
 
-  console.log('\n--- THỐNG KÊ ĐÓNG LỆNH (5M) ---');
-  console.log(`1. Coin đang countdown: ${counts.activeInCountdown}`);
-  console.log(`2. Sau lọc bbms < ${MAX_BBMS_CLOSE_5M}%: ${counts.afterBbmsClose}`);
-  console.log(`3. Đã gửi báo ĐÓNG LỆNH: ${counts.closeSent}`);
-  console.log('-------------------------------\n');
+  console.log('\n--- THỐNG KÊ TP/SL ---');
+  console.log(`1. Lệnh đang mở: ${counts.openCount}`);
+  console.log(`2. Chạm TP: ${counts.closedByTp}`);
+  console.log(`3. Chạm SL: ${counts.closedBySl}`);
+  console.log('----------------------\n');
 }
 
 // =========================================================================
-// NHÁNH 2: QUÉT MỞ LỆNH SHORT
-// VOL > 1M -> NẾN 15M VỪA ĐÓNG > 2% -> BBT > 2% -> TÍNH HBBM 5M -> BÁO SHORT
+// QUÉT MỞ LỆNH SHORT
+// VOL > 1M -> NẾN 15M VỪA ĐÓNG > 2% -> BBT > 2% -> TÍNH HBBM 5M -> MỞ LỆNH
 // =========================================================================
 async function runScanner() {
   console.log('=== BẮT ĐẦU QUÉT TÍN HIỆU SHORT 15M (NẾN ĐÓNG > 2%, BBT > 2%) ===\n');
@@ -281,8 +382,7 @@ async function runScanner() {
       continue;
     }
 
-    // candles15M[0] là nến đang chạy; candles15M.slice(1) là các nến đã đóng (mới -> cũ)
-    const closed15MChronological = [...candles15M.slice(1)].reverse(); // Thứ tự cũ -> mới
+    const closed15MChronological = [...candles15M.slice(1)].reverse(); // Cũ -> mới
     const lastClosedCandle = closed15MChronological[closed15MChronological.length - 1];
 
     const open1 = parseFloat(lastClosedCandle[1]);
@@ -293,13 +393,11 @@ async function runScanner() {
       continue;
     }
 
-    // 1. Lọc nến 15m vừa đóng tăng > 2%
     const candleChangePercent = ((close1 - open1) / open1) * 100;
 
     if (candleChangePercent > MIN_CANDLE_CHANGE) {
       counts.afterCandleChange++;
 
-      // 2. Tính bbt = chênh lệch % giá đóng nến 15m vừa đóng với BB trên nến 15m vừa đóng
       const closes = closed15MChronological.map((c) => parseFloat(c[4]));
       const bb = calculateBB(closes, BB_PERIOD, BB_STD_MULT);
 
@@ -313,27 +411,52 @@ async function runScanner() {
           const currentLog = loadSentLog();
           const lastSent = currentLog[shortSignalKey] || 0;
 
-          if (currentTime - lastSent >= COUNTDOWN_4H) {
-            // 3. Gọi nến 5m của coin thỏa mãn để tính Hbbm (nến 5m vừa đóng)
+          if (currentTime - lastSent >= COUNTDOWN_MS) {
+            let hbbmValue = null;
             let hbbmText = 'N/A';
             const candles5M = await getCandles(symbol, '5m', 50);
 
             if (candles5M && candles5M.length >= BB_PERIOD + 2) {
-              const closed5MChronological = [...candles5M.slice(1)].reverse(); // Thứ tự cũ -> mới
+              const closed5MChronological = [...candles5M.slice(1)].reverse();
               const lastClosed5M = closed5MChronological[closed5MChronological.length - 1];
               const close5M = parseFloat(lastClosed5M[4]);
               const closes5M = closed5MChronological.map((c) => parseFloat(c[4]));
               const bb5M = calculateBB(closes5M, BB_PERIOD, BB_STD_MULT);
 
               if (close5M > 0 && bb5M && bb5M.middle > 0) {
-                const hbbmPercent = ((close5M - bb5M.middle) / bb5M.middle) * 100;
-                const sign = hbbmPercent >= 0 ? '+' : '';
-                hbbmText = `${sign}${hbbmPercent.toFixed(2)}%`;
+                hbbmValue = ((close5M - bb5M.middle) / bb5M.middle) * 100;
+                const sign = hbbmValue >= 0 ? '+' : '';
+                hbbmText = `${sign}${hbbmValue.toFixed(2)}%`;
               }
             }
 
+            // Lưu cooldown trước khi gửi Telegram để chống gửi trùng
             currentLog[shortSignalKey] = currentTime;
             saveSentLog(currentLog);
+
+            let tpSlText = '';
+            if (hbbmValue !== null && hbbmValue > 0) {
+              const paperData = loadPaperData();
+              if (!paperData.openTrades[symbol]) {
+                const targetMove = TP_SL_HBBM_MULT * hbbmValue;
+                const tpPrice = close1 * (1 - targetMove / 100);
+                const slPrice = close1 * (1 + targetMove / 100);
+
+                paperData.openTrades[symbol] = {
+                  entryPrice: close1,
+                  entryTime: currentTime,
+                  tpPrice,
+                  slPrice,
+                  hbbm: hbbmValue
+                };
+                savePaperData(paperData);
+
+                tpSlText =
+                  `\nGiá vào: ${close1}\n` +
+                  `TP (+${targetMove.toFixed(2)}%): ${tpPrice.toFixed(6)}\n` +
+                  `SL (-${targetMove.toFixed(2)}%): ${slPrice.toFixed(6)}`;
+              }
+            }
 
             const volM = (coin.volUsdt / 1_000_000).toFixed(2);
             console.log(
@@ -345,8 +468,9 @@ async function runScanner() {
               `Nến 15m: +${candleChangePercent.toFixed(2)}%\n` +
               `bbt: +${bbtPercent.toFixed(2)}%\n` +
               `Hbbm (5m): ${hbbmText}\n` +
-              `Vol 24h: ${volM}M USDT\n` +
-              `Link: ${shortLink}`;
+              `Vol 24h: ${volM}M USDT` +
+              tpSlText +
+              `\nLink: ${shortLink}`;
 
             const sent = await sendTelegramMessage(msg);
             if (sent) counts.shortSent++;
@@ -369,7 +493,7 @@ async function runScanner() {
 
 async function main() {
   try {
-    await runCloseScanner();
+    await checkOpenTradesTpSl();
     await runScanner();
   } catch (err) {
     console.error('Lỗi trong hàm main():', err.message);
