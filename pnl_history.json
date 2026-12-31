@@ -1,10 +1,10 @@
 {
   "summary": {
-    "total": 1,
-    "wins": 1,
+    "total": 2,
+    "wins": 2,
     "losses": 0,
     "winrate": "100%",
-    "totalPnl": 12.11
+    "totalPnl": 15.66
   },
   "history": [
     {
@@ -15,6 +15,15 @@
       "entryPrice": 0.004178,
       "exitPrice": 0.003668,
       "netPnl": 12.11
+    },
+    {
+      "symbol": "TURBO",
+      "reason": "TP",
+      "entryTime": "2026-12-31T18:15:41.752Z",
+      "exitTime": "2026-12-31T18:30:39.054Z",
+      "entryPrice": 0.000576,
+      "exitPrice": 0.000555,
+      "netPnl": 3.55
     }
   ]
 }
