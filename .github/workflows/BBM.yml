@@ -50,5 +50,5 @@ jobs:
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
-          git add 24h.json sent_ema.json
+          git add 24h.json sent_ema.json paper_trades.json pnl_history.json
           git diff-index --quiet HEAD || (git commit -m "chore: update scanner state files [skip ci]" && git push)
