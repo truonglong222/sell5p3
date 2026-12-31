@@ -1,10 +1,20 @@
 {
   "summary": {
-    "total": 0,
-    "wins": 0,
+    "total": 1,
+    "wins": 1,
     "losses": 0,
-    "winrate": "0%",
-    "totalPnl": 0
+    "winrate": "100%",
+    "totalPnl": 12.11
   },
-  "history": []
+  "history": [
+    {
+      "symbol": "TRIA",
+      "reason": "TP",
+      "entryTime": "2026-12-31T17:30:38.533Z",
+      "exitTime": "2026-12-31T18:20:28.142Z",
+      "entryPrice": 0.004178,
+      "exitPrice": 0.003668,
+      "netPnl": 12.11
+    }
+  ]
 }
