@@ -1,10 +1,10 @@
 {
   "summary": {
-    "total": 15,
-    "wins": 11,
+    "total": 16,
+    "wins": 12,
     "losses": 4,
-    "winrate": "73.33%",
-    "totalPnl": 47.29
+    "winrate": "75%",
+    "totalPnl": 50.43
   },
   "history": [
     {
@@ -141,6 +141,15 @@
       "entryPrice": 0.05113,
       "exitPrice": 0.052755,
       "netPnl": -3.28
+    },
+    {
+      "symbol": "CNPY",
+      "reason": "TP",
+      "entryTime": "2027-01-01T15:15:29.707Z",
+      "exitTime": "2027-01-01T15:25:24.173Z",
+      "entryPrice": 0.0577,
+      "exitPrice": 0.055833,
+      "netPnl": 3.14
     }
   ]
 }
