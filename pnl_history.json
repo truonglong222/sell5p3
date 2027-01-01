@@ -1,10 +1,10 @@
 {
   "summary": {
-    "total": 4,
+    "total": 5,
     "wins": 4,
-    "losses": 0,
-    "winrate": "100%",
-    "totalPnl": 21.32
+    "losses": 1,
+    "winrate": "80%",
+    "totalPnl": 19.3
   },
   "history": [
     {
@@ -42,6 +42,15 @@
       "entryPrice": 0.10949,
       "exitPrice": 0.106966,
       "netPnl": 2.2
+    },
+    {
+      "symbol": "KMNO",
+      "reason": "SL",
+      "entryTime": "2027-01-01T01:00:47.669Z",
+      "exitTime": "2027-01-01T01:10:28.053Z",
+      "entryPrice": 0.02057,
+      "exitPrice": 0.020965,
+      "netPnl": -2.02
     }
   ]
 }
