@@ -1,10 +1,10 @@
 {
   "summary": {
-    "total": 9,
+    "total": 10,
     "wins": 7,
-    "losses": 2,
-    "winrate": "77.78%",
-    "totalPnl": 31.01
+    "losses": 3,
+    "winrate": "70%",
+    "totalPnl": 28.9
   },
   "history": [
     {
@@ -87,6 +87,15 @@
       "entryPrice": 0.008966,
       "exitPrice": 0.008271,
       "netPnl": 7.65
+    },
+    {
+      "symbol": "NIGHT",
+      "reason": "SL",
+      "entryTime": "2027-01-01T05:45:26.600Z",
+      "exitTime": "2027-01-01T09:10:28.880Z",
+      "entryPrice": 0.042535,
+      "exitPrice": 0.043391,
+      "netPnl": -2.11
     }
   ]
 }
