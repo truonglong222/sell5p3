@@ -1,10 +1,10 @@
 {
   "summary": {
-    "total": 10,
-    "wins": 7,
+    "total": 11,
+    "wins": 8,
     "losses": 3,
-    "winrate": "70%",
-    "totalPnl": 28.9
+    "winrate": "72.73%",
+    "totalPnl": 34.42
   },
   "history": [
     {
@@ -96,6 +96,15 @@
       "entryPrice": 0.042535,
       "exitPrice": 0.043391,
       "netPnl": -2.11
+    },
+    {
+      "symbol": "ATH",
+      "reason": "TP",
+      "entryTime": "2027-01-01T10:45:47.073Z",
+      "exitTime": "2027-01-01T10:55:24.013Z",
+      "entryPrice": 0.003184,
+      "exitPrice": 0.003005,
+      "netPnl": 5.52
     }
   ]
 }
