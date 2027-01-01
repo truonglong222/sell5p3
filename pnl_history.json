@@ -1,10 +1,10 @@
 {
   "summary": {
-    "total": 14,
+    "total": 15,
     "wins": 11,
-    "losses": 3,
-    "winrate": "78.57%",
-    "totalPnl": 50.57
+    "losses": 4,
+    "winrate": "73.33%",
+    "totalPnl": 47.29
   },
   "history": [
     {
@@ -132,6 +132,15 @@
       "entryPrice": 0.01062,
       "exitPrice": 0.009498,
       "netPnl": 10.47
+    },
+    {
+      "symbol": "CASHCAT",
+      "reason": "SL",
+      "entryTime": "2027-01-01T13:00:49.987Z",
+      "exitTime": "2027-01-01T14:00:45.728Z",
+      "entryPrice": 0.05113,
+      "exitPrice": 0.052755,
+      "netPnl": -3.28
     }
   ]
 }
