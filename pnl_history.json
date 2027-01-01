@@ -1,10 +1,10 @@
 {
   "summary": {
-    "total": 12,
-    "wins": 9,
+    "total": 13,
+    "wins": 10,
     "losses": 3,
-    "winrate": "75%",
-    "totalPnl": 37.23
+    "winrate": "76.92%",
+    "totalPnl": 40.1
   },
   "history": [
     {
@@ -114,6 +114,15 @@
       "entryPrice": 0.007172,
       "exitPrice": 0.006963,
       "netPnl": 2.81
+    },
+    {
+      "symbol": "POPCAT",
+      "reason": "TP",
+      "entryTime": "2027-01-01T12:00:48.820Z",
+      "exitTime": "2027-01-01T12:45:30.369Z",
+      "entryPrice": 0.02971,
+      "exitPrice": 0.028828,
+      "netPnl": 2.87
     }
   ]
 }
