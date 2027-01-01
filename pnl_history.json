@@ -1,10 +1,10 @@
 {
   "summary": {
-    "total": 22,
-    "wins": 17,
+    "total": 23,
+    "wins": 18,
     "losses": 5,
-    "winrate": "77.27%",
-    "totalPnl": 67.5
+    "winrate": "78.26%",
+    "totalPnl": 70.23
   },
   "history": [
     {
@@ -204,6 +204,15 @@
       "entryPrice": 0.06722,
       "exitPrice": 0.063448,
       "netPnl": 5.51
+    },
+    {
+      "symbol": "LAYER",
+      "reason": "TP",
+      "entryTime": "2027-01-01T21:15:25.489Z",
+      "exitTime": "2027-01-01T21:20:26.748Z",
+      "entryPrice": 0.03695,
+      "exitPrice": 0.035904,
+      "netPnl": 2.73
     }
   ]
 }
