@@ -1,10 +1,10 @@
 {
   "summary": {
-    "total": 19,
-    "wins": 14,
+    "total": 20,
+    "wins": 15,
     "losses": 5,
-    "winrate": "73.68%",
-    "totalPnl": 52.92
+    "winrate": "75%",
+    "totalPnl": 56.62
   },
   "history": [
     {
@@ -177,6 +177,15 @@
       "entryPrice": 0.03465,
       "exitPrice": 0.035973,
       "netPnl": -3.92
+    },
+    {
+      "symbol": "BTW",
+      "reason": "TP",
+      "entryTime": "2027-01-01T17:00:50.051Z",
+      "exitTime": "2027-01-01T17:35:24.816Z",
+      "entryPrice": 0.3096,
+      "exitPrice": 0.297843,
+      "netPnl": 3.7
     }
   ]
 }
