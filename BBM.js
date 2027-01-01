@@ -24,6 +24,7 @@ const COUNTDOWN_MS = 1 * 60 * 60 * 1000;
 const MIN_VOL_24H = 1_000_000;   // Volume 24h > 1 triệu USDT
 const MIN_CANDLE_CHANGE = 2.0;   // Nến 15m vừa đóng tăng > 2%
 const MIN_BBT_15M = 2.0;         // bbt nến 15m vừa đóng > 2%
+const MIN_HBBM_5M = 4.0;         // Hbbm nến 5m vừa đóng > 4%
 const BB_PERIOD = 20;
 const BB_STD_MULT = 2;
 
@@ -355,10 +356,10 @@ async function checkOpenTradesTpSl() {
 
 // =========================================================================
 // QUÉT MỞ LỆNH SHORT
-// VOL > 1M -> NẾN 15M VỪA ĐÓNG > 2% -> BBT > 2% -> TÍNH HBBM 5M -> MỞ LỆNH
+// VOL > 1M -> NẾN 15M VỪA ĐÓNG > 2% -> BBT > 2% -> HBBM (5M) > 4% -> MỞ LỆNH
 // =========================================================================
 async function runScanner() {
-  console.log('=== BẮT ĐẦU QUÉT TÍN HIỆU SHORT 15M (NẾN ĐÓNG > 2%, BBT > 2%) ===\n');
+  console.log(`=== BẮT ĐẦU QUÉT TÍN HIỆU SHORT 15M (NẾN ĐÓNG > ${MIN_CANDLE_CHANGE}%, BBT > ${MIN_BBT_15M}%, HBBM > ${MIN_HBBM_5M}%) ===\n`);
 
   const currentTime = Date.now();
   const { totalSwaps, targetCoins } = await getFilteredMarkets();
@@ -368,6 +369,7 @@ async function runScanner() {
     afterVol24h: targetCoins.length,
     afterCandleChange: 0,
     afterBbt: 0,
+    afterHbbm: 0,
     shortSent: 0
   };
 
@@ -430,12 +432,15 @@ async function runScanner() {
               }
             }
 
-            // Lưu cooldown trước khi gửi Telegram để chống gửi trùng
-            currentLog[shortSignalKey] = currentTime;
-            saveSentLog(currentLog);
+            // Điều kiện lọc Hbbm (5m) > 4%
+            if (hbbmValue !== null && hbbmValue > MIN_HBBM_5M) {
+              counts.afterHbbm++;
 
-            let tpSlText = '';
-            if (hbbmValue !== null && hbbmValue > 0) {
+              // Lưu cooldown trước khi gửi Telegram để chống gửi trùng
+              currentLog[shortSignalKey] = currentTime;
+              saveSentLog(currentLog);
+
+              let tpSlText = '';
               const paperData = loadPaperData();
               if (!paperData.openTrades[symbol]) {
                 const targetMove = TP_SL_HBBM_MULT * hbbmValue;
@@ -456,24 +461,24 @@ async function runScanner() {
                   `TP (+${targetMove.toFixed(2)}%): ${tpPrice.toFixed(6)}\n` +
                   `SL (-${targetMove.toFixed(2)}%): ${slPrice.toFixed(6)}`;
               }
+
+              const volM = (coin.volUsdt / 1_000_000).toFixed(2);
+              console.log(
+                `[SHORT 15M] ${coinName} | Nến 15m: +${candleChangePercent.toFixed(2)}% | bbt: +${bbtPercent.toFixed(2)}% | Hbbm(5m): ${hbbmText} | Vol: ${volM}M`
+              );
+
+              const msg =
+                `SHORT ${coinName} (15m)\n` +
+                `Nến 15m: +${candleChangePercent.toFixed(2)}%\n` +
+                `bbt: +${bbtPercent.toFixed(2)}%\n` +
+                `Hbbm (5m): ${hbbmText}\n` +
+                `Vol 24h: ${volM}M USDT` +
+                tpSlText +
+                `\nLink: ${shortLink}`;
+
+              const sent = await sendTelegramMessage(msg);
+              if (sent) counts.shortSent++;
             }
-
-            const volM = (coin.volUsdt / 1_000_000).toFixed(2);
-            console.log(
-              `[SHORT 15M] ${coinName} | Nến 15m: +${candleChangePercent.toFixed(2)}% | bbt: +${bbtPercent.toFixed(2)}% | Hbbm(5m): ${hbbmText} | Vol: ${volM}M`
-            );
-
-            const msg =
-              `SHORT ${coinName} (15m)\n` +
-              `Nến 15m: +${candleChangePercent.toFixed(2)}%\n` +
-              `bbt: +${bbtPercent.toFixed(2)}%\n` +
-              `Hbbm (5m): ${hbbmText}\n` +
-              `Vol 24h: ${volM}M USDT` +
-              tpSlText +
-              `\nLink: ${shortLink}`;
-
-            const sent = await sendTelegramMessage(msg);
-            if (sent) counts.shortSent++;
           }
         }
       }
@@ -487,7 +492,8 @@ async function runScanner() {
   console.log(`2. Sau lọc Vol 24h > ${MIN_VOL_24H / 1_000_000}M: ${counts.afterVol24h}`);
   console.log(`3. Sau lọc nến 15m vừa đóng > ${MIN_CANDLE_CHANGE}%: ${counts.afterCandleChange}`);
   console.log(`4. Sau lọc bbt > ${MIN_BBT_15M}%: ${counts.afterBbt}`);
-  console.log(`5. Đã gửi báo SHORT: ${counts.shortSent}`);
+  console.log(`5. Sau lọc Hbbm (5m) > ${MIN_HBBM_5M}%: ${counts.afterHbbm}`);
+  console.log(`6. Đã gửi báo SHORT: ${counts.shortSent}`);
   console.log('---------------------------\n');
 }
 
