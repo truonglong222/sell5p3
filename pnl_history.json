@@ -1,10 +1,10 @@
 {
   "summary": {
-    "total": 20,
-    "wins": 15,
+    "total": 21,
+    "wins": 16,
     "losses": 5,
-    "winrate": "75%",
-    "totalPnl": 56.62
+    "winrate": "76.19%",
+    "totalPnl": 61.99
   },
   "history": [
     {
@@ -186,6 +186,15 @@
       "entryPrice": 0.3096,
       "exitPrice": 0.297843,
       "netPnl": 3.7
+    },
+    {
+      "symbol": "TURBO",
+      "reason": "TP",
+      "entryTime": "2027-01-01T16:45:27.183Z",
+      "exitTime": "2027-01-01T18:00:44.731Z",
+      "entryPrice": 0.0006298,
+      "exitPrice": 0.000595,
+      "netPnl": 5.37
     }
   ]
 }
