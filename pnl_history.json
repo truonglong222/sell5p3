@@ -1,10 +1,10 @@
 {
   "summary": {
-    "total": 11,
-    "wins": 8,
+    "total": 12,
+    "wins": 9,
     "losses": 3,
-    "winrate": "72.73%",
-    "totalPnl": 34.42
+    "winrate": "75%",
+    "totalPnl": 37.23
   },
   "history": [
     {
@@ -105,6 +105,15 @@
       "entryPrice": 0.003184,
       "exitPrice": 0.003005,
       "netPnl": 5.52
+    },
+    {
+      "symbol": "RESOLV",
+      "reason": "TP",
+      "entryTime": "2027-01-01T11:45:28.911Z",
+      "exitTime": "2027-01-01T12:10:44.917Z",
+      "entryPrice": 0.007172,
+      "exitPrice": 0.006963,
+      "netPnl": 2.81
     }
   ]
 }
