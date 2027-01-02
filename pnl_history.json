@@ -1,10 +1,10 @@
 {
   "summary": {
-    "total": 28,
-    "wins": 21,
+    "total": 29,
+    "wins": 22,
     "losses": 7,
-    "winrate": "75%",
-    "totalPnl": 71.77
+    "winrate": "75.86%",
+    "totalPnl": 74.6
   },
   "history": [
     {
@@ -258,6 +258,15 @@
       "entryPrice": 0.010023,
       "exitPrice": 0.009589,
       "netPnl": 4.23
+    },
+    {
+      "symbol": "ENJ",
+      "reason": "TP",
+      "entryTime": "2027-01-02T08:30:44.297Z",
+      "exitTime": "2027-01-02T08:50:45.948Z",
+      "entryPrice": 0.01856,
+      "exitPrice": 0.018017,
+      "netPnl": 2.83
     }
   ]
 }
