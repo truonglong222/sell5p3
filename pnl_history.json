@@ -1,10 +1,10 @@
 {
   "summary": {
-    "total": 23,
+    "total": 24,
     "wins": 18,
-    "losses": 5,
-    "winrate": "78.26%",
-    "totalPnl": 70.23
+    "losses": 6,
+    "winrate": "75%",
+    "totalPnl": 66.84
   },
   "history": [
     {
@@ -213,6 +213,15 @@
       "entryPrice": 0.03695,
       "exitPrice": 0.035904,
       "netPnl": 2.73
+    },
+    {
+      "symbol": "AVNT",
+      "reason": "SL",
+      "entryTime": "2027-01-02T02:00:58.037Z",
+      "exitTime": "2027-01-02T02:05:23.260Z",
+      "entryPrice": 0.04327,
+      "exitPrice": 0.044692,
+      "netPnl": -3.39
     }
   ]
 }
