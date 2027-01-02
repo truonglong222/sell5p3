@@ -1,10 +1,10 @@
 {
   "summary": {
-    "total": 25,
-    "wins": 18,
+    "total": 26,
+    "wins": 19,
     "losses": 7,
-    "winrate": "72%",
-    "totalPnl": 60.55
+    "winrate": "73.08%",
+    "totalPnl": 64.24
   },
   "history": [
     {
@@ -231,6 +231,15 @@
       "entryPrice": 0.05508,
       "exitPrice": 0.058487,
       "netPnl": -6.29
+    },
+    {
+      "symbol": "JELLYJELLY",
+      "reason": "TP",
+      "entryTime": "2027-01-02T07:00:48.805Z",
+      "exitTime": "2027-01-02T07:25:22.922Z",
+      "entryPrice": 0.03974,
+      "exitPrice": 0.038234,
+      "netPnl": 3.69
     }
   ]
 }
