@@ -1,10 +1,10 @@
 {
   "summary": {
-    "total": 26,
-    "wins": 19,
+    "total": 27,
+    "wins": 20,
     "losses": 7,
-    "winrate": "73.08%",
-    "totalPnl": 64.24
+    "winrate": "74.07%",
+    "totalPnl": 67.54
   },
   "history": [
     {
@@ -240,6 +240,15 @@
       "entryPrice": 0.03974,
       "exitPrice": 0.038234,
       "netPnl": 3.69
+    },
+    {
+      "symbol": "BICO",
+      "reason": "TP",
+      "entryTime": "2027-01-02T07:15:27.188Z",
+      "exitTime": "2027-01-02T07:40:29.717Z",
+      "entryPrice": 0.009415,
+      "exitPrice": 0.009094,
+      "netPnl": 3.3
     }
   ]
 }
