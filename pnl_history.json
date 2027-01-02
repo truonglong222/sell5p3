@@ -1,10 +1,10 @@
 {
   "summary": {
-    "total": 29,
-    "wins": 22,
+    "total": 30,
+    "wins": 23,
     "losses": 7,
-    "winrate": "75.86%",
-    "totalPnl": 74.6
+    "winrate": "76.67%",
+    "totalPnl": 77.18
   },
   "history": [
     {
@@ -267,6 +267,15 @@
       "entryPrice": 0.01856,
       "exitPrice": 0.018017,
       "netPnl": 2.83
+    },
+    {
+      "symbol": "BSB",
+      "reason": "TP",
+      "entryTime": "2027-01-02T10:15:28.915Z",
+      "exitTime": "2027-01-02T10:20:29.894Z",
+      "entryPrice": 0.05785,
+      "exitPrice": 0.056298,
+      "netPnl": 2.58
     }
   ]
 }
